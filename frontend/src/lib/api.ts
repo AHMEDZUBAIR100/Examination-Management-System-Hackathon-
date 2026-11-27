@@ -18,9 +18,21 @@ import {
   VerifyResponse,
 } from "./types";
 
+export function isLocalHostname(): boolean {
+  if (typeof window === "undefined") return true;
+  const h = window.location.hostname;
+  return (
+    h === "localhost" ||
+    h === "127.0.0.1" ||
+    h.startsWith("192.168.") ||
+    h.startsWith("10.") ||
+    h.endsWith(".local")
+  );
+}
+
 export function getApiBaseUrl(): string {
   if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
-  if (typeof window !== "undefined") {
+  if (typeof window !== "undefined" && isLocalHostname()) {
     return `${window.location.protocol}//${window.location.hostname}:8000`;
   }
   return "http://localhost:8000";
@@ -34,6 +46,11 @@ export function getUseMockData(): boolean {
   if (typeof window === "undefined") return false;
   const saved = localStorage.getItem(MOCK_MODE_KEY);
   if (saved !== null) return saved === "true";
+  // On cloud deployments (e.g. *.vercel.app) without a separate NEXT_PUBLIC_API_URL,
+  // use the stateful in-browser persistence engine immediately so requests never hang on port :8000
+  if (!process.env.NEXT_PUBLIC_API_URL && !isLocalHostname()) {
+    return true;
+  }
   return false;
 }
 
