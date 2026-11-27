@@ -4,10 +4,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from database import engine, Base
+from database import engine, Base, SessionLocal
 import models
 import auth as auth_core
-from routers import auth, admin, questions, exams, attempts, grading
+from routers import auth, admin, questions, exams, attempts, grading, monitoring, imports, reports
 
 
 @asynccontextmanager
@@ -16,6 +16,15 @@ async def lifespan(app: FastAPI):
     auth_core.validate_jwt_configuration()
     # Initialize database tables on startup
     Base.metadata.create_all(bind=engine)
+    # Auto-seed fresh database on startup in non-test environments
+    if os.getenv("ENVIRONMENT", "").strip().lower() != "test":
+        db = SessionLocal()
+        try:
+            if db.query(models.User).count() == 0:
+                import seed
+                seed.seed_database()
+        finally:
+            db.close()
     yield
 
 
@@ -65,6 +74,9 @@ app.include_router(questions.router)
 app.include_router(exams.router)
 app.include_router(attempts.router)
 app.include_router(grading.router)
+app.include_router(monitoring.router)
+app.include_router(imports.router)
+app.include_router(reports.router)
 
 # Also mount under /api/v1 prefix for full frontend/client compatibility
 app.include_router(auth.router, prefix="/api/v1")
@@ -73,3 +85,6 @@ app.include_router(questions.router, prefix="/api/v1")
 app.include_router(exams.router, prefix="/api/v1")
 app.include_router(attempts.router, prefix="/api/v1")
 app.include_router(grading.router, prefix="/api/v1")
+app.include_router(monitoring.router, prefix="/api/v1")
+app.include_router(imports.router, prefix="/api/v1")
+app.include_router(reports.router, prefix="/api/v1")
