@@ -44,6 +44,7 @@ def select_and_balance_questions(
 
                 # Round-robin selection across topics to hit quota
                 topic_keys = list(topics_map.keys())
+                random.shuffle(topic_keys)
                 picked = 0
                 idx = 0
                 while picked < quota and any(len(lst) > 0 for lst in topics_map.values()):
@@ -171,7 +172,11 @@ def compute_letter_grade(percentage: float) -> str:
     return "F"
 
 
-def grade_attempt(db: Session, attempt: models.Attempt) -> models.Attempt:
+def grade_attempt(
+    db: Session,
+    attempt: models.Attempt,
+    force_status: Optional[str] = None,
+) -> models.Attempt:
     """
     Executes objective grading and score re-calculation for an attempt.
     Updates objective_score, manual_score, total_score, status, and verification_code.
@@ -188,14 +193,19 @@ def grade_attempt(db: Session, attempt: models.Attempt) -> models.Attempt:
         selected_ids = ans.selected_option_ids if ans else []
 
         if snap.question_type in ["single_mcq", "multi_select"]:
-            awarded, is_auto = auto_grade_question(
-                question_type=snap.question_type,
-                marking_scheme=snap.marking_scheme,
-                marks=snap.marks,
-                negative_marks=snap.negative_marks,
-                correct_option_ids=snap.correct_option_ids,
-                selected_option_ids=selected_ids,
-            )
+            if ans and ans.is_manually_graded and ans.awarded_marks is not None:
+                # Preserve examiner manual score override
+                awarded = float(ans.awarded_marks)
+                is_auto = False
+            else:
+                awarded, is_auto = auto_grade_question(
+                    question_type=snap.question_type,
+                    marking_scheme=snap.marking_scheme,
+                    marks=snap.marks,
+                    negative_marks=snap.negative_marks,
+                    correct_option_ids=snap.correct_option_ids,
+                    selected_option_ids=selected_ids,
+                )
             if not ans:
                 ans = models.AttemptAnswer(
                     id=f"ans_{attempt.id}_{qid}",
@@ -231,8 +241,10 @@ def grade_attempt(db: Session, attempt: models.Attempt) -> models.Attempt:
             timestamp_str=sub_time.isoformat(),
         )
 
-    # Status: If no written questions or all written questions manually graded, status is "graded"
-    if not has_unmarked_written:
+    # Status: force_status if provided, else check un-graded written questions
+    if force_status:
+        attempt.status = force_status
+    elif not has_unmarked_written:
         attempt.status = "graded"
     else:
         attempt.status = "submitted"
