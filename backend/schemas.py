@@ -259,3 +259,212 @@ class ExamDetailResponse(BaseModel):
     my_attempt_id: Optional[str] = None
     my_attempt_status: Optional[str] = None
     my_score: Optional[float] = None
+
+
+# --- Attempt Workspace Schemas ---
+class AttemptQuestionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    snapshot_id: str
+    question_id: str
+    order: int
+    topic: str
+    difficulty: str
+    question_type: str
+    prompt: str
+    options: List[QuestionOption]  # Options shuffled for candidate; NO correct_option_ids!
+    marks: float
+    negative_marks: float
+    marking_scheme: str
+
+
+class SavedAnswerItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    question_id: str
+    selected_option_ids: List[str] = Field(default_factory=list)
+    written_text: Optional[str] = None
+    is_marked_for_review: bool = False
+    last_saved_at: Optional[datetime] = None
+
+
+class AnnouncementItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    message: str
+    created_at: datetime
+
+
+class AttemptWorkspaceResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    attempt_id: str
+    exam_id: str
+    exam_title: str
+    exam_instructions: str
+    is_sandbox: bool
+    status: str
+    server_now: datetime
+    started_at: datetime
+    expires_at: datetime
+    remaining_seconds: int
+    duration_minutes: int
+    total_marks: float
+    questions: List[AttemptQuestionResponse]
+    saved_answers: List[SavedAnswerItem]
+    active_announcements: List[AnnouncementItem]
+
+
+# --- Sync & Submit Schemas ---
+class SyncAnswerItem(BaseModel):
+    question_id: str
+    selected_option_ids: List[str] = Field(default_factory=list)
+    written_text: Optional[str] = None
+    is_marked_for_review: bool = False
+    client_timestamp: Optional[str] = None
+
+
+class IncidentEventItem(BaseModel):
+    type: Optional[str] = None
+    event_type: Optional[str] = None
+    timestamp: str
+    details: str
+
+
+class AttemptSyncRequest(BaseModel):
+    client_timestamp: Optional[str] = None
+    answers: List[SyncAnswerItem] = Field(default_factory=list)
+    incident_events: List[IncidentEventItem] = Field(default_factory=list)
+
+
+class AttemptSyncResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    attempt_id: str
+    status: str
+    server_now: datetime
+    expires_at: datetime
+    remaining_seconds: int
+    synced_count: int
+    saved_answers: List[SavedAnswerItem]
+    active_announcements: List[AnnouncementItem]
+
+
+class AttemptSubmitRequest(BaseModel):
+    answers: Optional[List[SyncAnswerItem]] = None
+
+
+class AttemptSubmitResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    attempt_id: str
+    status: str
+    submitted_at: datetime
+    objective_score: float
+    manual_score: float
+    total_score: float
+    max_score: float
+    verification_code: str
+    message: str
+
+
+# --- Examiner Grading & Result Schemas ---
+class SubmissionResponseItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    question_id: str
+    order: int
+    topic: str
+    difficulty: str
+    question_type: str
+    prompt: str
+    options: List[QuestionOption] = Field(default_factory=list)
+    correct_option_ids: List[str] = Field(default_factory=list)
+    selected_option_ids: List[str] = Field(default_factory=list)
+    written_text: Optional[str] = None
+    marks: float
+    negative_marks: float
+    awarded_marks: Optional[float] = None
+    is_manually_graded: bool = False
+    feedback: Optional[str] = None
+
+
+class CandidateSubmission(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    attempt_id: str
+    exam_id: str
+    candidate_id: str
+    candidate_name: str
+    candidate_email: str
+    status: str
+    started_at: datetime
+    submitted_at: Optional[datetime] = None
+    objective_score: float
+    manual_score: float
+    total_score: float
+    max_score: float
+    verification_code: Optional[str] = None
+    responses: List[SubmissionResponseItem]
+
+
+class GradeItem(BaseModel):
+    question_id: str
+    awarded_marks: float
+    feedback: Optional[str] = None
+
+
+class GradeAttemptRequest(BaseModel):
+    grades: List[GradeItem]
+
+
+class PublishResultsResponse(BaseModel):
+    exam_id: str
+    status: str
+    results_published: bool
+    published_attempts_count: int
+    message: str
+
+
+class QuestionBreakdownItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    question_id: str
+    order: int
+    topic: str
+    difficulty: str
+    question_type: str
+    prompt: str
+    options: List[QuestionOption]
+    correct_option_ids: List[str]
+    selected_option_ids: List[str]
+    written_text: Optional[str] = None
+    marks: float
+    awarded_marks: Optional[float] = None
+    feedback: Optional[str] = None
+
+
+class AttemptResultResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    attempt_id: str
+    exam_id: str
+    exam_title: str
+    candidate_name: str
+    candidate_email: str
+    status: str
+    results_published: bool
+    started_at: datetime
+    submitted_at: Optional[datetime] = None
+    objective_score: float
+    manual_score: float
+    total_score: float
+    max_score: float
+    percentage: float
+    grade: str
+    verification_code: Optional[str] = None
+    verify_url: Optional[str] = None
+    pdf_download_url: Optional[str] = None
+    breakdown: List[QuestionBreakdownItem]
+
