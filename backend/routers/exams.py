@@ -11,6 +11,7 @@ from auth import (
     require_examiner,
     get_current_active_user,
 )
+import services.exam_engine as exam_engine
 
 router = APIRouter(prefix="/exams", tags=["Examinations"])
 
@@ -158,6 +159,8 @@ def format_exam_detail(exam: models.Exam, db: Session, user: models.User) -> sch
             .first()
         )
         if attempt:
+            if attempt.status == "in_progress":
+                exam_engine.check_and_finalize_if_expired(db, attempt)
             my_attempt_id = attempt.id
             my_attempt_status = attempt.status
             if exam.results_published:
@@ -536,6 +539,33 @@ def delete_exam(
         )
 
     check_exam_ownership(exam, current_user, action="delete")
+
+    # Protect completed/real attempts from erasure (Problem Statement Sec 3.8)
+    has_real_attempts = (
+        db.query(models.Attempt)
+        .filter(
+            models.Attempt.exam_id == exam_id,
+            models.Attempt.is_sandbox == False,
+        )
+        .first()
+    )
+    if has_real_attempts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot delete an examination that has recorded candidate attempts.",
+        )
+
+    # Clean up any temporary sandbox preview attempts before deleting the exam
+    sandbox_attempts = (
+        db.query(models.Attempt)
+        .filter(
+            models.Attempt.exam_id == exam_id,
+            models.Attempt.is_sandbox == True,
+        )
+        .all()
+    )
+    for sbx in sandbox_attempts:
+        db.delete(sbx)
 
     db.delete(exam)
     db.commit()
