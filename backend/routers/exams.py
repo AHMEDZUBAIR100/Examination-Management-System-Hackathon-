@@ -323,6 +323,24 @@ def validate_question_ids(
     return ordered_questions, total_marks
 
 
+def compute_exam_total_marks(
+    questions: List[models.Question],
+    balanced_difficulty: bool,
+    difficulty_distribution: Optional[dict],
+) -> float:
+    if not questions:
+        return 0.0
+    if balanced_difficulty and difficulty_distribution and any(v > 0 for v in difficulty_distribution.values()):
+        total = 0.0
+        for diff in ["easy", "medium", "hard"]:
+            quota = difficulty_distribution.get(diff, 0)
+            if quota > 0:
+                tier_qs = [q for q in questions if q.difficulty == diff]
+                total += sum(float(q.marks) for q in tier_qs[:quota])
+        return round(total, 2)
+    return round(sum(float(q.marks) for q in questions), 2)
+
+
 @router.post("", response_model=schemas.ExamDetailResponse, status_code=status.HTTP_201_CREATED)
 def create_exam(
     exam_in: schemas.ExamCreate,
@@ -333,7 +351,12 @@ def create_exam(
     end_utc = ensure_utc(exam_in.end_time)
 
     # Validate questions first before creating the exam
-    ordered_questions, total_marks = validate_question_ids(db, exam_in.question_ids)
+    ordered_questions, _ = validate_question_ids(db, exam_in.question_ids)
+    total_marks = compute_exam_total_marks(
+        ordered_questions,
+        exam_in.balanced_difficulty,
+        exam_in.difficulty_distribution,
+    )
 
     # Validate enrollment targets if supplied during exam creation
     validated_candidate_ids = []
@@ -498,7 +521,7 @@ def update_exam(
     if "difficulty_distribution" in exam_in.model_fields_set:
         exam.difficulty_distribution = exam_in.difficulty_distribution
 
-    # If question_ids provided and validated, replace ExamQuestions and update total_marks
+    # If question_ids provided and validated, replace ExamQuestions
     if ordered_questions is not None:
         db.query(models.ExamQuestion).filter(models.ExamQuestion.exam_id == exam_id).delete()
         for idx, q in enumerate(ordered_questions):
@@ -508,7 +531,27 @@ def update_exam(
                 display_order=idx + 1,
             )
             db.add(eq)
-        exam.total_marks = new_total_marks
+
+    if (
+        ordered_questions is not None
+        or exam_in.balanced_difficulty is not None
+        or "difficulty_distribution" in exam_in.model_fields_set
+    ):
+        if ordered_questions is not None:
+            pool_questions = ordered_questions
+        else:
+            q_ids = [eq.question_id for eq in exam.exam_questions]
+            if q_ids:
+                q_rows = db.query(models.Question).filter(models.Question.id.in_(q_ids)).all()
+                q_map = {q.id: q for q in q_rows}
+                pool_questions = [q_map[qid] for qid in q_ids if qid in q_map]
+            else:
+                pool_questions = []
+        exam.total_marks = compute_exam_total_marks(
+            pool_questions,
+            exam.balanced_difficulty,
+            exam.difficulty_distribution,
+        )
 
     # If enrolled_candidate_ids provided, update enrollments
     if validated_candidate_ids is not None:
