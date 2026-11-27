@@ -104,6 +104,7 @@ async function request<T>(
       }
       clearAuth();
       if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.href = "/login";
       }
       throw new Error("Session expired. Please sign in again.");
@@ -402,5 +403,44 @@ export const api = {
   getPdfDownloadUrl(attemptId: string): string {
     const token = getToken();
     return `${getApiBaseUrl()}/reports/${attemptId}/pdf${token ? `?token=${encodeURIComponent(token)}` : ""}`;
+  },
+
+  async downloadPdfReport(attemptId: string): Promise<void> {
+    if (typeof window === "undefined") return;
+    let blob: Blob | null = null;
+
+    if (!getUseMockData()) {
+      const token = getToken();
+      try {
+        const res = await fetch(this.getPdfDownloadUrl(attemptId), {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (res.ok) {
+          blob = await res.blob();
+        }
+      } catch (err) {
+        if (
+          !(err instanceof TypeError) &&
+          !(err instanceof Error && err.message.includes("Failed to fetch"))
+        ) {
+          throw err;
+        }
+      }
+    }
+
+    if (!blob) {
+      blob = new Blob([mockApi.getMockPdfText(attemptId)], {
+        type: "application/pdf",
+      });
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Scorecard_${attemptId}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   },
 };

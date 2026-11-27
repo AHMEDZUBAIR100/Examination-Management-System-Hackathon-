@@ -79,37 +79,42 @@ export default function ExamWorkspacePage() {
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const autoSubmittedRef = useRef(false);
 
-  const [isOnline, setIsOnline] = useState(true);
+  const queueStorageKey = `examcore_offline_queue_${attemptId}`;
+  const prefsStorageKey = "examcore_workspace_prefs";
+
+  const loadSavedPrefs = (): Partial<{
+    theme: ThemeMode;
+    fontSize: FontSizeMode;
+    layout: LayoutMode;
+  }> => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = localStorage.getItem(prefsStorageKey);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
   const [simulateOffline, setSimulateOffline] = useState(false);
   const [syncStatus, setSyncStatus] = useState<"synced" | "saving" | "offline">("synced");
   const effectiveOnline = isOnline && !simulateOffline;
+  const displaySyncStatus = !effectiveOnline ? "offline" : syncStatus;
 
-  const [theme, setTheme] = useState<ThemeMode>("light");
-  const [fontSize, setFontSize] = useState<FontSizeMode>("normal");
-  const [layout, setLayout] = useState<LayoutMode>("split");
+  const [theme, setTheme] = useState<ThemeMode>(() => loadSavedPrefs().theme || "light");
+  const [fontSize, setFontSize] = useState<FontSizeMode>(
+    () => loadSavedPrefs().fontSize || "normal"
+  );
+  const [layout, setLayout] = useState<LayoutMode>(() => loadSavedPrefs().layout || "split");
 
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [dismissedAnnIds, setDismissedAnnIds] = useState<Set<string>>(new Set());
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-
-  const queueStorageKey = `examcore_offline_queue_${attemptId}`;
-  const prefsStorageKey = "examcore_workspace_prefs";
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(prefsStorageKey);
-      if (saved) {
-        const p = JSON.parse(saved);
-        if (p.theme) setTheme(p.theme);
-        if (p.fontSize) setFontSize(p.fontSize);
-        if (p.layout) setLayout(p.layout);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
 
   const updatePrefs = (next: Partial<{ theme: ThemeMode; fontSize: FontSizeMode; layout: LayoutMode }>) => {
     const merged = { theme, fontSize, layout, ...next };
@@ -259,7 +264,6 @@ export default function ExamWorkspacePage() {
   );
 
   useEffect(() => {
-    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
     const onOnline = () => {
       setIsOnline(true);
       setIncidentQueue((prev) => [
@@ -274,7 +278,6 @@ export default function ExamWorkspacePage() {
     };
     const onOffline = () => {
       setIsOnline(false);
-      setSyncStatus("offline");
     };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
@@ -293,9 +296,7 @@ export default function ExamWorkspacePage() {
         timestamp: new Date().toISOString(),
         details: `Connection restored. Flushing ${pendingIds.size} queued answer(s).`,
       };
-      flushSync(undefined, undefined, [reconnectEvent]);
-    } else if (!effectiveOnline) {
-      setSyncStatus("offline");
+      void flushSync(undefined, undefined, [reconnectEvent]);
     }
     prevOnlineRef.current = effectiveOnline;
   }, [effectiveOnline, flushSync, pendingIds.size]);
@@ -343,6 +344,8 @@ export default function ExamWorkspacePage() {
     };
   }, []);
 
+  const isSandbox = Boolean(workspace?.is_sandbox);
+
   const handleFinalSubmit = useCallback(async () => {
     if (submitting) return;
     setSubmitting(true);
@@ -356,7 +359,7 @@ export default function ExamWorkspacePage() {
       }));
       await api.submitAttempt(attemptId, allAnswers);
       localStorage.removeItem(queueStorageKey);
-      if (workspace?.is_sandbox) {
+      if (isSandbox) {
         router.push("/examiner");
       } else {
         router.push(`/candidate/results/${attemptId}`);
@@ -365,7 +368,7 @@ export default function ExamWorkspacePage() {
       setError(err instanceof Error ? err.message : "Failed to submit attempt");
       setSubmitting(false);
     }
-  }, [submitting, answers, attemptId, queueStorageKey, workspace?.is_sandbox, router]);
+  }, [submitting, answers, attemptId, queueStorageKey, isSandbox, router]);
 
   useEffect(() => {
     if (!workspace) return;
@@ -609,24 +612,24 @@ export default function ExamWorkspacePage() {
           <div className="flex items-center gap-3">
             <div
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-                syncStatus === "synced"
+                displaySyncStatus === "synced"
                   ? "bg-emerald-100 text-emerald-800"
-                  : syncStatus === "saving"
+                  : displaySyncStatus === "saving"
                   ? "bg-blue-100 text-[#1E3A8A]"
                   : "bg-amber-100 text-amber-900"
               }`}
             >
-              {syncStatus === "synced" && (
+              {displaySyncStatus === "synced" && (
                 <>
                   <CheckCircle2 className="h-3.5 w-3.5" /> Synced
                 </>
               )}
-              {syncStatus === "saving" && (
+              {displaySyncStatus === "saving" && (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving...
                 </>
               )}
-              {syncStatus === "offline" && (
+              {displaySyncStatus === "offline" && (
                 <>
                   <WifiOff className="h-3.5 w-3.5" /> Offline — Queued ({pendingIds.size})
                 </>

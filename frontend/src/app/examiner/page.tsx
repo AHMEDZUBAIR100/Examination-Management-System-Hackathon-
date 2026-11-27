@@ -52,7 +52,21 @@ export default function ExaminerDashboardPage() {
   };
 
   useEffect(() => {
-    loadExams();
+    let active = true;
+    const init = async () => {
+      try {
+        const data = await api.getExams();
+        if (active) setExams(data);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load exams");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handlePublish = async (examId: string) => {

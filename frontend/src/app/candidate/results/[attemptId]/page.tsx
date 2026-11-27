@@ -92,15 +92,14 @@ export default function CandidateResultPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={api.getPdfDownloadUrl(result.attempt_id)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+                  <button
+                    type="button"
+                    onClick={() => api.downloadPdfReport(result.attempt_id)}
+                    className="btn-3d-primary inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold"
                   >
                     <Download className="h-4 w-4" />
                     Download PDF Report
-                  </a>
+                  </button>
                 </div>
               </div>
 

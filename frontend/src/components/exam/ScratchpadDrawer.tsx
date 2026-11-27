@@ -19,15 +19,13 @@ export default function ScratchpadDrawer({
   const [tool, setTool] = useState<"pen" | "eraser">("pen");
   const [color, setColor] = useState("#1E3A8A");
   const [lineWidth, setLineWidth] = useState(2);
-  const [notes, setNotes] = useState("");
-
   const notesKey = `examcore_scratch_notes_${attemptId}`;
   const canvasKey = `examcore_scratch_canvas_${attemptId}`;
 
-  useEffect(() => {
-    const savedNotes = localStorage.getItem(notesKey);
-    if (savedNotes) setNotes(savedNotes);
-  }, [notesKey]);
+  const [notes, setNotes] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return localStorage.getItem(notesKey) || "";
+  });
 
   useEffect(() => {
     if (!open || !canvasRef.current) return;

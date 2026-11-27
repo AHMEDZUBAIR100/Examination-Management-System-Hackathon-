@@ -31,8 +31,8 @@ export default function ExamForm({ examId }: ExamFormProps) {
   // Form state
   const [title, setTitle] = useState("");
   const [instructions, setInstructions] = useState("");
-  const [startTime, setStartTime] = useState(toLocalInputValue());
-  const [endTime, setEndTime] = useState(
+  const [startTime, setStartTime] = useState(() => toLocalInputValue());
+  const [endTime, setEndTime] = useState(() =>
     toLocalInputValue(new Date(Date.now() + 3600_000 * 4).toISOString())
   );
   const [durationMinutes, setDurationMinutes] = useState(45);

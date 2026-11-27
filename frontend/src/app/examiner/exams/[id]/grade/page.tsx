@@ -17,7 +17,6 @@ import {
   ChevronDown,
   ChevronUp,
   Award,
-  Clock,
   Sparkles,
 } from "lucide-react";
 import {
@@ -81,8 +80,25 @@ export default function GradingStudioPage() {
   };
 
   useEffect(() => {
-    loadSubmissions();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+    const init = async () => {
+      try {
+        const data = await api.getSubmissions(examId);
+        if (!active) return;
+        setSubmissions(data);
+        if (data.length > 0) {
+          selectSubmission(data[0]);
+        }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load submissions");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
   }, [examId]);
 
   const activeSub = submissions.find((s) => s.attempt_id === selectedId);

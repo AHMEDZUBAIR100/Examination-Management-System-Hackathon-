@@ -45,7 +45,21 @@ export default function AdminPortalPage() {
   };
 
   useEffect(() => {
-    loadUsers();
+    let active = true;
+    const init = async () => {
+      try {
+        const data = await api.getUsers(roleFilter || undefined, search || undefined);
+        if (active) setUsers(data);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load users");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roleFilter]);
 
@@ -186,7 +200,10 @@ export default function AdminPortalPage() {
           <div className="flex items-center gap-2">
             <select
               value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
+              onChange={(e) => {
+                setLoading(true);
+                setRoleFilter(e.target.value);
+              }}
               className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-[#1E3A8A] focus:outline-none"
             >
               <option value="">All Roles</option>

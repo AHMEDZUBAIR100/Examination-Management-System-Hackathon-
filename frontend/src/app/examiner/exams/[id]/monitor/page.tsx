@@ -42,10 +42,25 @@ export default function LiveMonitorPage() {
   };
 
   useEffect(() => {
-    loadMonitor();
-    const interval = setInterval(loadMonitor, 5000);
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+    const poll = async () => {
+      try {
+        const res = await api.getMonitor(examId);
+        if (active) setData(res);
+      } catch {
+        // ignore transient poll errors
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void poll();
+    const interval = setInterval(() => {
+      void poll();
+    }, 5000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, [examId]);
 
   const handleBroadcast = async (e: React.FormEvent) => {

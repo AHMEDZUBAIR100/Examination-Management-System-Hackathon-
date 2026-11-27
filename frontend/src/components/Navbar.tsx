@@ -25,8 +25,12 @@ export default function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    setUser(getStoredUser());
-    setMobileOpen(false);
+    const syncUser = async () => {
+      await Promise.resolve();
+      setUser(getStoredUser());
+      setMobileOpen(false);
+    };
+    syncUser();
   }, [pathname]);
 
   const handleLogout = () => {

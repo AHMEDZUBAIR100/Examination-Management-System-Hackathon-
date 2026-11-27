@@ -81,7 +81,21 @@ export default function QuestionBankPage() {
   };
 
   useEffect(() => {
-    loadQuestions();
+    let active = true;
+    const init = async () => {
+      try {
+        const data = await api.getQuestions();
+        if (active) setQuestions(data);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load questions");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const openCreateModal = () => {
@@ -151,23 +165,39 @@ export default function QuestionBankPage() {
       return;
     }
 
+    const validOptions =
+      questionType === "written"
+        ? []
+        : options.filter((o) => o.text.trim().length > 0);
+    const validCorrectIds =
+      questionType === "written"
+        ? []
+        : correctIds.filter((id) => validOptions.some((o) => o.id === id));
+
+    if (questionType !== "written") {
+      if (validOptions.length < 2) {
+        setError("MCQ questions must have at least 2 non-empty options.");
+        return;
+      }
+      if (validCorrectIds.length === 0) {
+        setError("Please mark at least one non-empty option as correct.");
+        return;
+      }
+      if (questionType === "single_mcq" && validCorrectIds.length !== 1) {
+        setError("Single MCQ questions must have exactly one correct option.");
+        return;
+      }
+    }
+
     setSaving(true);
     try {
-      const validOptions =
-        questionType === "written"
-          ? []
-          : options.filter((o) => o.text.trim().length > 0);
-
       const payload = {
         topic: topic.trim(),
         difficulty,
         question_type: questionType,
         prompt: prompt.trim(),
         options: validOptions,
-        correct_option_ids:
-          questionType === "written"
-            ? []
-            : correctIds.filter((id) => validOptions.some((o) => o.id === id)),
+        correct_option_ids: validCorrectIds,
         marks: Number(marks),
         negative_marks: Number(negativeMarks),
         marking_scheme: markingScheme,

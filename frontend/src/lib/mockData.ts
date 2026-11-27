@@ -518,6 +518,65 @@ function shuffle<T>(arr: T[]): T[] {
   return copy;
 }
 
+function calcObjectiveMarks(
+  q: Pick<AttemptQuestion, "question_type" | "marks" | "negative_marks" | "marking_scheme">,
+  fullQ?: Question,
+  ans?: SavedAnswer
+): number {
+  if (q.question_type === "written" || !fullQ || !ans || ans.selected_option_ids.length === 0) {
+    return 0;
+  }
+  const selected = ans.selected_option_ids;
+  const correct = fullQ.correct_option_ids;
+  if (q.question_type === "single_mcq") {
+    return selected[0] === correct[0] ? q.marks : -q.negative_marks;
+  }
+  const hasWrong = selected.some((s) => !correct.includes(s));
+  if (hasWrong) {
+    return -q.negative_marks;
+  }
+  if (q.marking_scheme === "exact") {
+    return selected.length === correct.length ? q.marks : 0;
+  }
+  return Math.round(q.marks * (selected.length / correct.length) * 100) / 100;
+}
+
+function buildMinimalPdf(lines: string[]): string {
+  const escaped = lines.map((l) =>
+    l.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)")
+  );
+  const streamBody = [
+    "BT",
+    "/F1 12 Tf",
+    "50 750 Td",
+    "18 TL",
+    ...escaped.map((text, idx) => (idx === 0 ? `(${text}) Tj` : `T* (${text}) Tj`)),
+    "ET",
+  ].join("\n");
+
+  const objs = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+    `4 0 obj\n<< /Length ${streamBody.length} >>\nstream\n${streamBody}\nendstream\nendobj\n`,
+    "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+  ];
+
+  let doc = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  for (const obj of objs) {
+    offsets.push(doc.length);
+    doc += obj;
+  }
+  const xrefPos = doc.length;
+  doc += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) {
+    doc += `${String(off).padStart(10, "0")} 00000 n \n`;
+  }
+  doc += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return doc;
+}
+
 export const mockApi = {
   login(email: string): { access_token: string; token_type: string; user: User } {
     const db = loadDB();
@@ -777,9 +836,19 @@ export const mockApi = {
 
     let pool = db.questions.filter((q) => exam.question_ids.includes(q.id));
     if (exam.balanced_difficulty) {
-      const easy = shuffle(pool.filter((q) => q.difficulty === "easy"));
-      const med = shuffle(pool.filter((q) => q.difficulty === "medium"));
-      const hard = shuffle(pool.filter((q) => q.difficulty === "hard"));
+      const dist = exam.difficulty_distribution;
+      const easy = shuffle(pool.filter((q) => q.difficulty === "easy")).slice(
+        0,
+        dist ? dist.easy : undefined
+      );
+      const med = shuffle(pool.filter((q) => q.difficulty === "medium")).slice(
+        0,
+        dist ? dist.medium : undefined
+      );
+      const hard = shuffle(pool.filter((q) => q.difficulty === "hard")).slice(
+        0,
+        dist ? dist.hard : undefined
+      );
       pool = [...easy, ...med, ...hard];
     } else if (exam.randomize_questions) {
       pool = shuffle(pool);
@@ -907,10 +976,6 @@ export const mockApi = {
   },
 
   submitAttempt(attemptId: string, answers?: SyncRequest["answers"]): SubmitResponse {
-    const db = loadDB();
-    const att = db.attempts.find((a) => a.attempt_id === attemptId);
-    if (!att) throw new Error("Attempt not found");
-
     if (answers && answers.length > 0) {
       this.syncAttempt(attemptId, {
         client_timestamp: nowIso(),
@@ -918,6 +983,10 @@ export const mockApi = {
         incident_events: [],
       });
     }
+
+    const db = loadDB();
+    const att = db.attempts.find((a) => a.attempt_id === attemptId);
+    if (!att) throw new Error("Attempt not found");
 
     let objScore = 0;
     let hasWritten = false;
@@ -929,24 +998,7 @@ export const mockApi = {
         hasWritten = true;
         continue;
       }
-      if (!fullQ || !ans || ans.selected_option_ids.length === 0) continue;
-
-      const selected = ans.selected_option_ids;
-      const correct = fullQ.correct_option_ids;
-
-      if (snap.question_type === "single_mcq") {
-        if (selected[0] === correct[0]) objScore += snap.marks;
-        else objScore -= snap.negative_marks;
-      } else if (snap.question_type === "multi_select") {
-        const hasWrong = selected.some((s) => !correct.includes(s));
-        if (hasWrong) {
-          objScore -= snap.negative_marks;
-        } else if (snap.marking_scheme === "exact") {
-          if (selected.length === correct.length) objScore += snap.marks;
-        } else {
-          objScore += Math.round(snap.marks * (selected.length / correct.length) * 100) / 100;
-        }
-      }
+      objScore += calcObjectiveMarks(snap, fullQ, ans);
     }
 
     att.objective_score = Math.max(0, Math.round(objScore * 100) / 100);
@@ -1079,6 +1131,11 @@ export const mockApi = {
             const fullQ = db.questions.find((fq) => fq.id === q.question_id);
             const ans = att.saved_answers.find((sa) => sa.question_id === q.question_id);
             const g = att.grades[q.question_id];
+            const awarded = g
+              ? g.awarded_marks
+              : q.question_type === "written"
+              ? null
+              : calcObjectiveMarks(q, fullQ, ans);
             return {
               question_id: q.question_id,
               order: q.order,
@@ -1092,7 +1149,7 @@ export const mockApi = {
               written_text: ans?.written_text ?? null,
               marks: q.marks,
               negative_marks: q.negative_marks,
-              awarded_marks: g ? g.awarded_marks : null,
+              awarded_marks: awarded,
               is_manually_graded: Boolean(g),
               feedback: g?.feedback ?? null,
             };
@@ -1182,29 +1239,11 @@ export const mockApi = {
         const fullQ = db.questions.find((fq) => fq.id === q.question_id);
         const ans = att.saved_answers.find((sa) => sa.question_id === q.question_id);
         const g = att.grades[q.question_id];
-        let awarded = g ? g.awarded_marks : 0;
-        if (!g && q.question_type !== "written" && fullQ && ans) {
-          if (q.question_type === "single_mcq") {
-            awarded =
-              ans.selected_option_ids[0] === fullQ.correct_option_ids[0]
-                ? q.marks
-                : ans.selected_option_ids.length > 0
-                ? -q.negative_marks
-                : 0;
-          } else {
-            const correct = fullQ.correct_option_ids;
-            const sel = ans.selected_option_ids;
-            if (sel.length > 0) {
-              awarded = sel.some((s) => !correct.includes(s))
-                ? -q.negative_marks
-                : q.marking_scheme === "exact"
-                ? sel.length === correct.length
-                  ? q.marks
-                  : 0
-                : Math.round(q.marks * (sel.length / correct.length) * 100) / 100;
-            }
-          }
-        }
+        const awarded = g
+          ? g.awarded_marks
+          : q.question_type === "written"
+          ? 0
+          : calcObjectiveMarks(q, fullQ, ans);
         return {
           question_id: q.question_id,
           order: q.order,
@@ -1222,6 +1261,21 @@ export const mockApi = {
         };
       }),
     };
+  },
+
+  getMockPdfText(attemptId: string): string {
+    const res = this.getResult(attemptId);
+    return buildMinimalPdf([
+      "ExamCore - OFFICIAL EXAMINATION PERFORMANCE REPORT",
+      `Examination: ${res.exam_title}`,
+      `Candidate: ${res.candidate_name} (${res.candidate_email})`,
+      `Attempt ID: ${res.attempt_id}`,
+      `Submitted (UTC): ${res.submitted_at}`,
+      `Score: ${res.total_score} / ${res.max_score} (${res.percentage}%)  Grade: ${res.grade}`,
+      `Objective Marks: ${res.objective_score}  Manual Marks: ${res.manual_score}`,
+      `Verification Code: ${res.verification_code}`,
+      "Verify Online: /verify/" + res.verification_code,
+    ]);
   },
 
   getAnalytics(examId: string): AnalyticsResponse {

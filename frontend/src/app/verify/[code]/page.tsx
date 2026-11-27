@@ -21,11 +21,14 @@ export default function VerifyCodePage() {
       try {
         const res = await api.verifyCode(code);
         setData(res);
-      } catch {
+      } catch (err) {
         setData({
           valid: false,
           verification_code: code,
-          message: "Verification code not found or record does not exist.",
+          message:
+            err instanceof Error && err.message
+              ? err.message
+              : "Verification code not found or record does not exist.",
         });
       } finally {
         setLoading(false);
