@@ -1,0 +1,496 @@
+import uuid
+from datetime import datetime, timezone
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from database import get_db
+import models
+import schemas
+from auth import (
+    require_examiner,
+    get_current_active_user,
+)
+
+router = APIRouter(prefix="/exams", tags=["Examinations"])
+
+
+def ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def format_exam_detail(exam: models.Exam, db: Session, user: models.User) -> schemas.ExamDetailResponse:
+    now = datetime.now(timezone.utc)
+    exam_start = ensure_utc(exam.start_time)
+    exam_end = ensure_utc(exam.end_time)
+
+    # Question IDs & Questions
+    q_ids = [eq.question_id for eq in exam.exam_questions]
+    question_count = len(q_ids)
+
+    # Enrolled Candidate IDs
+    cand_ids = [en.candidate_id for en in exam.enrollments]
+    cand_count = len(cand_ids)
+
+    # For Examiner/Admin
+    questions_list = None
+    enrolled_candidates_list = None
+
+    if user.role in ["admin", "examiner"]:
+        # Fetch question details
+        if q_ids:
+            questions_list = (
+                db.query(models.Question)
+                .filter(models.Question.id.in_(q_ids))
+                .all()
+            )
+            # Maintain order
+            q_map = {q.id: q for q in questions_list}
+            questions_list = [
+                schemas.QuestionResponse.model_validate(q_map[qid])
+                for qid in q_ids
+                if qid in q_map
+            ]
+        else:
+            questions_list = []
+
+        if cand_ids:
+            cand_users = (
+                db.query(models.User)
+                .filter(models.User.id.in_(cand_ids))
+                .all()
+            )
+            enrolled_candidates_list = [
+                schemas.EnrolledCandidateInfo(
+                    id=u.id, full_name=u.full_name, email=u.email
+                )
+                for u in cand_users
+            ]
+        else:
+            enrolled_candidates_list = []
+
+    # Candidate specific dynamic fields
+    availability_status = None
+    my_attempt_id = None
+    my_attempt_status = None
+    my_score = None
+
+    if user.role == "candidate":
+        # Check candidate attempt
+        attempt = (
+            db.query(models.Attempt)
+            .filter(
+                models.Attempt.exam_id == exam.id,
+                models.Attempt.candidate_id == user.id,
+                models.Attempt.is_sandbox == False,
+            )
+            .first()
+        )
+        if attempt:
+            my_attempt_id = attempt.id
+            my_attempt_status = attempt.status
+            if exam.results_published:
+                my_score = attempt.total_score
+
+        if attempt and attempt.status in ["submitted", "graded"]:
+            availability_status = "completed"
+        elif now < exam_start:
+            availability_status = "upcoming"
+        elif exam_start <= now <= exam_end and exam.status in ["published", "ongoing"]:
+            availability_status = "available_now"
+        else:
+            availability_status = "completed"
+
+    return schemas.ExamDetailResponse(
+        id=exam.id,
+        title=exam.title,
+        instructions=exam.instructions or "",
+        start_time=exam_start,
+        end_time=exam_end,
+        duration_minutes=exam.duration_minutes,
+        total_marks=exam.total_marks,
+        status=exam.status,
+        results_published=exam.results_published,
+        randomize_questions=exam.randomize_questions,
+        randomize_options=exam.randomize_options,
+        balanced_difficulty=exam.balanced_difficulty,
+        difficulty_distribution=exam.difficulty_distribution,
+        question_count=question_count,
+        question_ids=q_ids,
+        questions=questions_list,
+        enrolled_candidate_count=cand_count,
+        enrolled_candidate_ids=cand_ids,
+        enrolled_candidates=enrolled_candidates_list,
+        created_by=exam.created_by,
+        created_at=ensure_utc(exam.created_at),
+        availability_status=availability_status,
+        my_attempt_id=my_attempt_id,
+        my_attempt_status=my_attempt_status,
+        my_score=my_score,
+    )
+
+
+@router.get("", response_model=List[schemas.ExamDetailResponse])
+def list_exams(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_active_user),
+):
+    if current_user.role == "candidate":
+        # Return ONLY non-draft exams where the candidate is enrolled
+        enrolled_exam_ids = [
+            en.exam_id
+            for en in db.query(models.ExamEnrollment.exam_id)
+            .filter(models.ExamEnrollment.candidate_id == current_user.id)
+            .all()
+        ]
+
+        exams = (
+            db.query(models.Exam)
+            .filter(
+                models.Exam.id.in_(enrolled_exam_ids),
+                models.Exam.status != "draft",
+            )
+            .order_by(models.Exam.start_time.asc())
+            .all()
+        )
+    else:
+        # Admin or Examiner sees all exams
+        exams = db.query(models.Exam).order_by(models.Exam.created_at.desc()).all()
+
+    return [format_exam_detail(exam, db, current_user) for exam in exams]
+
+
+@router.get("/{exam_id}", response_model=schemas.ExamDetailResponse)
+def get_exam(
+    exam_id: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_active_user),
+):
+    exam = db.query(models.Exam).filter(models.Exam.id == exam_id).first()
+    if not exam:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Exam '{exam_id}' not found",
+        )
+
+    if current_user.role == "candidate":
+        is_enrolled = (
+            db.query(models.ExamEnrollment)
+            .filter(
+                models.ExamEnrollment.exam_id == exam_id,
+                models.ExamEnrollment.candidate_id == current_user.id,
+            )
+            .first()
+        )
+        if not is_enrolled or exam.status == "draft":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to view this exam",
+            )
+
+    return format_exam_detail(exam, db, current_user)
+
+
+@router.post("", response_model=schemas.ExamDetailResponse, status_code=status.HTTP_201_CREATED)
+def create_exam(
+    exam_in: schemas.ExamCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_examiner),
+):
+    start_utc = ensure_utc(exam_in.start_time)
+    end_utc = ensure_utc(exam_in.end_time)
+
+    exam_id = f"exm_{uuid.uuid4().hex[:12]}"
+
+    # Calculate total marks from question_ids
+    total_marks = 0.0
+    questions = []
+    if exam_in.question_ids:
+        questions = (
+            db.query(models.Question)
+            .filter(models.Question.id.in_(exam_in.question_ids))
+            .all()
+        )
+        total_marks = sum(q.marks for q in questions)
+
+    new_exam = models.Exam(
+        id=exam_id,
+        title=exam_in.title.strip(),
+        instructions=exam_in.instructions or "",
+        start_time=start_utc,
+        end_time=end_utc,
+        duration_minutes=exam_in.duration_minutes,
+        total_marks=total_marks,
+        status="draft",
+        results_published=False,
+        randomize_questions=exam_in.randomize_questions,
+        randomize_options=exam_in.randomize_options,
+        balanced_difficulty=exam_in.balanced_difficulty,
+        difficulty_distribution=exam_in.difficulty_distribution,
+        created_by=current_user.id,
+    )
+    db.add(new_exam)
+    db.flush()
+
+    # Link questions
+    if exam_in.question_ids:
+        for idx, qid in enumerate(exam_in.question_ids):
+            eq = models.ExamQuestion(
+                exam_id=exam_id,
+                question_id=qid,
+                display_order=idx + 1,
+            )
+            db.add(eq)
+
+    # Link candidates
+    if exam_in.enrolled_candidate_ids:
+        for cid in set(exam_in.enrolled_candidate_ids):
+            en = models.ExamEnrollment(
+                exam_id=exam_id,
+                candidate_id=cid,
+            )
+            db.add(en)
+
+    db.commit()
+    db.refresh(new_exam)
+    return format_exam_detail(new_exam, db, current_user)
+
+
+@router.put("/{exam_id}", response_model=schemas.ExamDetailResponse)
+@router.patch("/{exam_id}", response_model=schemas.ExamDetailResponse)
+def update_exam(
+    exam_id: str,
+    exam_in: schemas.ExamUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_examiner),
+):
+    exam = db.query(models.Exam).filter(models.Exam.id == exam_id).first()
+    if not exam:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Exam '{exam_id}' not found",
+        )
+
+    if exam_in.title is not None:
+        exam.title = exam_in.title.strip()
+    if exam_in.instructions is not None:
+        exam.instructions = exam_in.instructions
+    if exam_in.start_time is not None:
+        exam.start_time = ensure_utc(exam_in.start_time)
+    if exam_in.end_time is not None:
+        exam.end_time = ensure_utc(exam_in.end_time)
+    if exam.end_time <= exam.start_time:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="end_time must be after start_time",
+        )
+    if exam_in.duration_minutes is not None:
+        if exam_in.duration_minutes <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="duration_minutes must be greater than 0",
+            )
+        exam.duration_minutes = exam_in.duration_minutes
+    if exam_in.status is not None:
+        exam.status = exam_in.status
+    if exam_in.randomize_questions is not None:
+        exam.randomize_questions = exam_in.randomize_questions
+    if exam_in.randomize_options is not None:
+        exam.randomize_options = exam_in.randomize_options
+    if exam_in.balanced_difficulty is not None:
+        exam.balanced_difficulty = exam_in.balanced_difficulty
+    if exam_in.difficulty_distribution is not None:
+        exam.difficulty_distribution = exam_in.difficulty_distribution
+
+    # If question_ids provided, replace ExamQuestions
+    if exam_in.question_ids is not None:
+        db.query(models.ExamQuestion).filter(models.ExamQuestion.exam_id == exam_id).delete()
+        for idx, qid in enumerate(exam_in.question_ids):
+            eq = models.ExamQuestion(
+                exam_id=exam_id,
+                question_id=qid,
+                display_order=idx + 1,
+            )
+            db.add(eq)
+        # Recalculate marks
+        questions = (
+            db.query(models.Question)
+            .filter(models.Question.id.in_(exam_in.question_ids))
+            .all()
+        )
+        exam.total_marks = sum(q.marks for q in questions)
+
+    # If enrolled_candidate_ids provided, update enrollments
+    if exam_in.enrolled_candidate_ids is not None:
+        db.query(models.ExamEnrollment).filter(models.ExamEnrollment.exam_id == exam_id).delete()
+        for cid in set(exam_in.enrolled_candidate_ids):
+            en = models.ExamEnrollment(
+                exam_id=exam_id,
+                candidate_id=cid,
+            )
+            db.add(en)
+
+    db.commit()
+    db.refresh(exam)
+    return format_exam_detail(exam, db, current_user)
+
+
+@router.delete("/{exam_id}")
+def delete_exam(
+    exam_id: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_examiner),
+):
+    exam = db.query(models.Exam).filter(models.Exam.id == exam_id).first()
+    if not exam:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Exam '{exam_id}' not found",
+        )
+
+    db.delete(exam)
+    db.commit()
+    return {"deleted": True, "id": exam_id}
+
+
+@router.post("/{exam_id}/enroll", response_model=schemas.ExamEnrollResponse)
+def enroll_candidates(
+    exam_id: str,
+    payload: schemas.ExamEnrollRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_examiner),
+):
+    exam = db.query(models.Exam).filter(models.Exam.id == exam_id).first()
+    if not exam:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Exam '{exam_id}' not found",
+        )
+
+    candidate_ids_to_add = set()
+    if payload.candidate_ids:
+        candidate_ids_to_add.update(payload.candidate_ids)
+
+    if payload.emails:
+        cleaned_emails = [e.strip().lower() for e in payload.emails if e.strip()]
+        if cleaned_emails:
+            users = (
+                db.query(models.User)
+                .filter(models.User.email.in_(cleaned_emails))
+                .all()
+            )
+            for u in users:
+                candidate_ids_to_add.add(u.id)
+
+    # Existing enrollments
+    existing_enrolled = {
+        en.candidate_id
+        for en in db.query(models.ExamEnrollment.candidate_id)
+        .filter(models.ExamEnrollment.exam_id == exam_id)
+        .all()
+    }
+
+    new_to_insert = candidate_ids_to_add - existing_enrolled
+    for cid in new_to_insert:
+        db.add(models.ExamEnrollment(exam_id=exam_id, candidate_id=cid))
+
+    db.commit()
+
+    all_enrolled = [
+        en.candidate_id
+        for en in db.query(models.ExamEnrollment.candidate_id)
+        .filter(models.ExamEnrollment.exam_id == exam_id)
+        .all()
+    ]
+
+    return schemas.ExamEnrollResponse(
+        exam_id=exam_id,
+        enrolled_count=len(all_enrolled),
+        enrolled_candidate_ids=all_enrolled,
+    )
+
+
+@router.post("/{exam_id}/publish", response_model=schemas.ExamDetailResponse)
+def publish_exam(
+    exam_id: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_examiner),
+):
+    exam = db.query(models.Exam).filter(models.Exam.id == exam_id).first()
+    if not exam:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Exam '{exam_id}' not found",
+        )
+
+    # Validation: question_count > 0
+    question_count = (
+        db.query(models.ExamQuestion)
+        .filter(models.ExamQuestion.exam_id == exam_id)
+        .count()
+    )
+    if question_count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot publish an exam with 0 questions",
+        )
+
+    # Validation: start_time < end_time
+    start_utc = ensure_utc(exam.start_time)
+    end_utc = ensure_utc(exam.end_time)
+    if end_utc <= start_utc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot publish exam: invalid time window (end_time must be after start_time)",
+        )
+
+    now = datetime.now(timezone.utc)
+    if start_utc <= now <= end_utc:
+        exam.status = "ongoing"
+    else:
+        exam.status = "published"
+
+    db.commit()
+    db.refresh(exam)
+    return format_exam_detail(exam, db, current_user)
+
+
+@router.post("/{exam_id}/status", response_model=schemas.ExamDetailResponse)
+def update_exam_status(
+    exam_id: str,
+    payload: schemas.ExamStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_examiner),
+):
+    exam = db.query(models.Exam).filter(models.Exam.id == exam_id).first()
+    if not exam:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Exam '{exam_id}' not found",
+        )
+
+    if payload.status in ["published", "ongoing"]:
+        question_count = (
+            db.query(models.ExamQuestion)
+            .filter(models.ExamQuestion.exam_id == exam_id)
+            .count()
+        )
+        if question_count == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot transition exam to published/ongoing with 0 questions",
+            )
+        start_utc = ensure_utc(exam.start_time)
+        end_utc = ensure_utc(exam.end_time)
+        if end_utc <= start_utc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot transition exam: invalid time window",
+            )
+
+    exam.status = payload.status
+    db.commit()
+    db.refresh(exam)
+    return format_exam_detail(exam, db, current_user)
