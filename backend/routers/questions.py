@@ -202,6 +202,7 @@ def update_question(
         target_correct_option_ids = []
 
     # All validations passed; safely apply changes to the persistent model
+    marks_changed = question.marks != target_marks
     question.topic = target_topic
     question.difficulty = target_difficulty
     question.question_type = target_question_type
@@ -212,6 +213,32 @@ def update_question(
     question.negative_marks = target_negative_marks
     question.marking_scheme = target_marking_scheme
     question.explanation = target_explanation
+
+    db.flush()
+
+    # If question marks changed, recalculate total_marks on any exam assigned this question
+    if marks_changed:
+        affected_exam_ids = [
+            eq.exam_id
+            for eq in db.query(models.ExamQuestion.exam_id)
+            .filter(models.ExamQuestion.question_id == question_id)
+            .distinct()
+            .all()
+        ]
+        for eid in affected_exam_ids:
+            exam_obj = db.query(models.Exam).filter(models.Exam.id == eid).first()
+            if exam_obj:
+                q_ids = [eq.question_id for eq in exam_obj.exam_questions]
+                if q_ids:
+                    exam_questions = (
+                        db.query(models.Question)
+                        .filter(models.Question.id.in_(q_ids))
+                        .all()
+                    )
+                    q_marks_map = {q.id: q.marks for q in exam_questions}
+                    exam_obj.total_marks = sum(q_marks_map.get(qid, 0.0) for qid in q_ids)
+                else:
+                    exam_obj.total_marks = 0.0
 
     db.commit()
     db.refresh(question)
@@ -229,6 +256,18 @@ def delete_question(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Question '{question_id}' not found",
+        )
+
+    # Prevent deleting a question while it is assigned to any examination
+    assigned_link = (
+        db.query(models.ExamQuestion)
+        .filter(models.ExamQuestion.question_id == question_id)
+        .first()
+    )
+    if assigned_link:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot delete question while it is assigned to an examination. Remove it from the examination first.",
         )
 
     db.delete(question)
