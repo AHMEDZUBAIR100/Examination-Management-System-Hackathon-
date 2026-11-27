@@ -110,6 +110,10 @@ def get_exam_submissions(
         .all()
     )
 
+    for att in attempts:
+        if att.status == "in_progress":
+            exam_engine.check_and_finalize_if_expired(db, att)
+
     return [build_candidate_submission(att) for att in attempts]
 
 
@@ -126,6 +130,9 @@ def grade_attempt_manually(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Attempt not found",
         )
+
+    if attempt.status == "in_progress":
+        exam_engine.check_and_finalize_if_expired(db, attempt)
 
     check_exam_ownership(attempt.exam, current_user, action="grade")
 
@@ -153,15 +160,9 @@ def grade_attempt_manually(
 
     # Apply manual scores
     now = datetime.now(timezone.utc)
+    answers_map = {a.question_id: a for a in attempt.answers}
     for item in payload.grades:
-        ans = (
-            db.query(models.AttemptAnswer)
-            .filter(
-                models.AttemptAnswer.attempt_id == attempt.id,
-                models.AttemptAnswer.question_id == item.question_id,
-            )
-            .first()
-        )
+        ans = answers_map.get(item.question_id)
         if not ans:
             ans = models.AttemptAnswer(
                 id=f"ans_{uuid.uuid4().hex[:12]}",
@@ -173,6 +174,7 @@ def grade_attempt_manually(
                 last_saved_at=now,
             )
             db.add(ans)
+            answers_map[item.question_id] = ans
 
         ans.awarded_marks = float(item.awarded_marks)
         ans.is_manually_graded = True
@@ -180,8 +182,8 @@ def grade_attempt_manually(
 
     db.commit()
 
-    # Recalculate attempt score and status
-    exam_engine.grade_attempt(db, attempt)
+    # Recalculate attempt score and status (force_status="graded" per SPEC 8)
+    exam_engine.grade_attempt(db, attempt, force_status="graded")
 
     return build_candidate_submission(attempt)
 
@@ -216,7 +218,12 @@ def publish_exam_results(
 
     published_count = len(non_sandbox_attempts)
     for att in non_sandbox_attempts:
-        if att.status == "submitted":
+        if att.status == "in_progress":
+            exam_engine.check_and_finalize_if_expired(db, att)
+        if att.status == "in_progress":
+            att.submitted_at = ensure_utc(att.expires_at)
+            exam_engine.grade_attempt(db, att, force_status="graded")
+        elif att.status == "submitted":
             att.status = "graded"
 
     db.commit()
@@ -242,6 +249,9 @@ def get_attempt_result(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Attempt not found",
         )
+
+    if attempt.status == "in_progress":
+        exam_engine.check_and_finalize_if_expired(db, attempt)
 
     exam = attempt.exam
 
