@@ -298,7 +298,7 @@ def get_attempt_result(
                 selected_option_ids=list(ans.selected_option_ids or []) if ans else [],
                 written_text=ans.written_text if ans else None,
                 marks=snap.marks,
-                awarded_marks=ans.awarded_marks if ans else 0.0,
+                awarded_marks=float(ans.awarded_marks) if (ans and ans.awarded_marks is not None) else 0.0,
                 feedback=ans.examiner_feedback if ans else None,
             )
         )
