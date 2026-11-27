@@ -120,8 +120,9 @@ def start_exam_attempt(
                 detail="Examiners can only launch sandbox preview for exams they created",
             )
 
-        # Check if active sandbox attempt exists for this user
-        existing_attempt = (
+        # Remove any previous unsubmitted in-progress sandbox attempt so launching
+        # Sandbox Preview always reflects the latest exam configuration & fresh randomization
+        existing_sandbox_attempts = (
             db.query(models.Attempt)
             .filter(
                 models.Attempt.exam_id == exam.id,
@@ -129,14 +130,14 @@ def start_exam_attempt(
                 models.Attempt.is_sandbox == True,
                 models.Attempt.status == "in_progress",
             )
-            .first()
+            .all()
         )
-        if existing_attempt:
-            is_finalized = exam_engine.check_and_finalize_if_expired(db, existing_attempt)
-            if not is_finalized:
-                return build_attempt_workspace_response(existing_attempt, db)
+        for old_sbx in existing_sandbox_attempts:
+            db.delete(old_sbx)
+        if existing_sandbox_attempts:
+            db.flush()
 
-        # Create new sandbox attempt
+        # Create fresh sandbox attempt
         started_at = now
         expires_at = started_at + timedelta(minutes=exam.duration_minutes)
         is_sandbox = True
@@ -324,16 +325,11 @@ def sync_attempt(
             detail="Attempt not found",
         )
 
-    # RBAC
-    if current_user.role == "candidate" and attempt.candidate_id != current_user.id:
+    # RBAC: Only the candidate/user taking the attempt can sync answers
+    if attempt.candidate_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied",
-        )
-    if current_user.role == "examiner" and attempt.is_sandbox and attempt.candidate_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied",
+            detail="Access denied: You can only sync your own attempt",
         )
 
     now = datetime.now(timezone.utc)
@@ -350,17 +346,15 @@ def sync_attempt(
         exam_engine.grade_attempt(db, attempt)
         return build_sync_response(attempt, db, now, expires_at, synced_count=0)
 
-    # Within grace buffer: upsert answers
+    # Within grace buffer: upsert answers safely with in-memory map
     synced_count = 0
+    answers_map = {ans.question_id: ans for ans in attempt.answers}
+    valid_snapshot_map = {s.question_id: s for s in attempt.snapshots}
+
     for ans_item in (payload.answers or []):
-        existing_ans = (
-            db.query(models.AttemptAnswer)
-            .filter(
-                models.AttemptAnswer.attempt_id == attempt.id,
-                models.AttemptAnswer.question_id == ans_item.question_id,
-            )
-            .first()
-        )
+        if ans_item.question_id not in valid_snapshot_map:
+            continue
+        existing_ans = answers_map.get(ans_item.question_id)
         if existing_ans:
             existing_ans.selected_option_ids = list(ans_item.selected_option_ids or [])
             existing_ans.written_text = ans_item.written_text
@@ -379,6 +373,7 @@ def sync_attempt(
                 last_saved_at=now,
             )
             db.add(new_ans)
+            answers_map[ans_item.question_id] = new_ans
         synced_count += 1
 
     # Log non-conclusive incident events
@@ -459,19 +454,16 @@ def submit_attempt(
             detail="Attempt not found",
         )
 
-    # RBAC
-    if current_user.role == "candidate" and attempt.candidate_id != current_user.id:
+    # RBAC: Only the candidate/user taking the attempt can submit it
+    if attempt.candidate_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied",
-        )
-    if current_user.role == "examiner" and attempt.is_sandbox and attempt.candidate_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied",
+            detail="Access denied: You can only submit your own attempt",
         )
 
     now = datetime.now(timezone.utc)
+    expires_at = ensure_utc(attempt.expires_at)
+    grace_deadline = expires_at + timedelta(seconds=10)
 
     # If already submitted or graded, return current state idempotently
     if attempt.status in ["submitted", "graded"]:
@@ -487,38 +479,40 @@ def submit_attempt(
             message="Examination attempt already submitted.",
         )
 
-    # Flush any provided final answers
-    if payload and payload.answers:
-        for ans_item in payload.answers:
-            existing_ans = (
-                db.query(models.AttemptAnswer)
-                .filter(
-                    models.AttemptAnswer.attempt_id == attempt.id,
-                    models.AttemptAnswer.question_id == ans_item.question_id,
-                )
-                .first()
-            )
-            if existing_ans:
-                existing_ans.selected_option_ids = list(ans_item.selected_option_ids or [])
-                existing_ans.written_text = ans_item.written_text
-                existing_ans.is_marked_for_review = ans_item.is_marked_for_review
-                existing_ans.client_timestamp = ans_item.client_timestamp
-                existing_ans.last_saved_at = now
-            else:
-                new_ans = models.AttemptAnswer(
-                    id=f"ans_{uuid.uuid4().hex[:12]}",
-                    attempt_id=attempt.id,
-                    question_id=ans_item.question_id,
-                    selected_option_ids=list(ans_item.selected_option_ids or []),
-                    written_text=ans_item.written_text,
-                    is_marked_for_review=ans_item.is_marked_for_review,
-                    client_timestamp=ans_item.client_timestamp,
-                    last_saved_at=now,
-                )
-                db.add(new_ans)
-        db.commit()
+    # Enforce permitted submission window: answers past grace buffer are rejected
+    if now <= grace_deadline:
+        if payload and payload.answers:
+            answers_map = {ans.question_id: ans for ans in attempt.answers}
+            valid_snapshot_map = {s.question_id: s for s in attempt.snapshots}
+            for ans_item in payload.answers:
+                if ans_item.question_id not in valid_snapshot_map:
+                    continue
+                existing_ans = answers_map.get(ans_item.question_id)
+                if existing_ans:
+                    existing_ans.selected_option_ids = list(ans_item.selected_option_ids or [])
+                    existing_ans.written_text = ans_item.written_text
+                    existing_ans.is_marked_for_review = ans_item.is_marked_for_review
+                    existing_ans.client_timestamp = ans_item.client_timestamp
+                    existing_ans.last_saved_at = now
+                else:
+                    new_ans = models.AttemptAnswer(
+                        id=f"ans_{uuid.uuid4().hex[:12]}",
+                        attempt_id=attempt.id,
+                        question_id=ans_item.question_id,
+                        selected_option_ids=list(ans_item.selected_option_ids or []),
+                        written_text=ans_item.written_text,
+                        is_marked_for_review=ans_item.is_marked_for_review,
+                        client_timestamp=ans_item.client_timestamp,
+                        last_saved_at=now,
+                    )
+                    db.add(new_ans)
+                    answers_map[ans_item.question_id] = new_ans
+            db.commit()
+        attempt.submitted_at = now
+    else:
+        # Expired past grace buffer: ignore late answers and freeze submitted_at to expires_at
+        attempt.submitted_at = expires_at
 
-    attempt.submitted_at = now
     exam_engine.grade_attempt(db, attempt)
 
     return schemas.AttemptSubmitResponse(
