@@ -984,15 +984,81 @@ def test_clear_nullable_fields_and_candidate_privacy_and_cors():
     assert cand_data["question_ids"] == []
     assert cand_data["enrolled_candidate_ids"] == []
 
-    # 4. Verify CORS allows external/LAN origin
-    res_cors = client.options(
+    # 4. Verify CORS allows local loopback origins and rejects arbitrary untrusted origins
+    res_cors_local = client.options(
         "/health",
         headers={
-            "Origin": "http://192.168.1.50:3000",
+            "Origin": "http://127.0.0.1:3000",
             "Access-Control-Request-Method": "GET",
         },
     )
-    assert res_cors.headers.get("access-control-allow-origin") == "http://192.168.1.50:3000"
+    assert res_cors_local.headers.get("access-control-allow-origin") == "http://127.0.0.1:3000"
+
+    res_cors_untrusted = client.options(
+        "/health",
+        headers={
+            "Origin": "https://evil.example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert res_cors_untrusted.headers.get("access-control-allow-origin") is None
+
+
+def test_mixed_timezone_timestamps_and_assigned_question_protection():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    headers = {"Authorization": f"Bearer {examiner_token}"}
+
+    res_q = client.post(
+        "/questions",
+        json={
+            "topic": "Distributed Systems",
+            "difficulty": "medium",
+            "question_type": "written",
+            "prompt": "Explain Paxos.",
+            "marks": 4.0,
+            "negative_marks": 0.0,
+        },
+        headers=headers,
+    )
+    assert res_q.status_code == 201
+    qid = res_q.json()["id"]
+
+    # 1. Create exam with one timezone-aware timestamp and one naive timestamp -> must normalize without TypeError
+    res_exam = client.post(
+        "/exams",
+        json={
+            "title": "Mixed Timezone Exam",
+            "start_time": "2026-11-27T10:00:00Z",
+            "end_time": "2026-11-27T12:00:00",
+            "duration_minutes": 60,
+            "question_ids": [qid],
+        },
+        headers=headers,
+    )
+    assert res_exam.status_code == 201, res_exam.text
+    exam_id = res_exam.json()["id"]
+    assert res_exam.json()["total_marks"] == 4.0
+
+    # 2. Updating the assigned question's marks recalculates the exam's total_marks
+    res_upd_q = client.patch(
+        f"/questions/{qid}",
+        json={"marks": 6.0},
+        headers=headers,
+    )
+    assert res_upd_q.status_code == 200
+    res_exam_after = client.get(f"/exams/{exam_id}", headers=headers)
+    assert res_exam_after.json()["total_marks"] == 6.0
+
+    # 3. Attempting to delete the question while it is assigned to the exam is rejected (400)
+    res_del_assigned = client.delete(f"/questions/{qid}", headers=headers)
+    assert res_del_assigned.status_code == 400
+    assert "assigned to an examination" in res_del_assigned.json()["detail"]
+
+    # 4. Unassigning the question from the exam allows deleting the question
+    client.patch(f"/exams/{exam_id}", json={"question_ids": []}, headers=headers)
+    res_del_unassigned = client.delete(f"/questions/{qid}", headers=headers)
+    assert res_del_unassigned.status_code == 200
+    assert res_del_unassigned.json()["deleted"] is True
 
 
 
