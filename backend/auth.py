@@ -13,11 +13,47 @@ import models
 # Architecture note: PyJWT and direct bcrypt are intentionally used in place of passlib/python-jose.
 # Passlib relies on the deprecated/removed stdlib 'crypt' module (PEP 594), whereas direct bcrypt
 # and PyJWT provide robust, zero-deprecation, Python 3.12+ compatible password hashing and JWT encoding.
-SECRET_KEY = os.getenv("SECRET_KEY", "exam-system-secret-key-2026-super-secure")
+# Environment and JWT Secret Configuration
+# Development convenience fallback secret.
+# In non-development environments (production/staging), a secure SECRET_KEY is strictly required.
+DEV_DEFAULT_SECRET = "dev-insecure-secret-key-do-not-use-in-production-min-32-chars"
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
+
+
+def validate_jwt_configuration() -> str:
+    """
+    Validates and returns the configured JWT secret key.
+    Fails startup with RuntimeError in non-development environments if SECRET_KEY is missing,
+    predictable, or shorter than 32 characters.
+    """
+    env = os.getenv("ENVIRONMENT", os.getenv("ENV", "development")).lower()
+    is_dev = env in ["development", "dev", "test"]
+    secret = os.getenv("SECRET_KEY")
+
+    if not is_dev:
+        if not secret:
+            raise RuntimeError(
+                f"Security configuration error: SECRET_KEY environment variable is required in non-development environment '{env}'."
+            )
+        if len(secret) < 32:
+            raise RuntimeError(
+                f"Security configuration error: SECRET_KEY must be at least 32 characters long in '{env}' environment (got {len(secret)})."
+            )
+        if secret == DEV_DEFAULT_SECRET:
+            raise RuntimeError(
+                f"Security configuration error: Development default SECRET_KEY cannot be used in '{env}' environment."
+            )
+        return secret
+
+    # Development-only convenience fallback
+    return secret or DEV_DEFAULT_SECRET
+
+
+def get_secret_key() -> str:
+    return validate_jwt_configuration()
 
 
 def get_password_hash(password: str) -> str:
@@ -36,7 +72,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     to_encode = data.copy()
     expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode.update({"exp": expire})
-    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(to_encode, get_secret_key(), algorithm=ALGORITHM)
 
 
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> models.User:
@@ -46,7 +82,7 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, get_secret_key(), algorithms=[ALGORITHM])
         user_id: str = payload.get("sub")
         if user_id is None:
             raise credentials_exception

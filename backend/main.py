@@ -5,11 +5,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from database import engine, Base
 import models
+import auth as auth_core
 from routers import auth, admin, questions, exams
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Validate auth/JWT configuration on startup
+    auth_core.validate_jwt_configuration()
     # Initialize database tables on startup
     Base.metadata.create_all(bind=engine)
     yield

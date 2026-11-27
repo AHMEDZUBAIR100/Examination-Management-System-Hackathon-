@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -272,6 +272,54 @@ def get_exam(
     return format_exam_detail(exam, db, current_user)
 
 
+def validate_question_ids(
+    db: Session, question_ids: Optional[List[str]]
+) -> Tuple[List[models.Question], float]:
+    """
+    Validates that:
+    1. No duplicate question IDs are supplied.
+    2. Every supplied question_id exists in the database.
+    Returns:
+    - Ordered list of Question models preserving request order.
+    - Accurately calculated total_marks.
+    """
+    if not question_ids:
+        return [], 0.0
+
+    # Reject duplicate question IDs
+    seen = set()
+    duplicates = []
+    for qid in question_ids:
+        if qid in seen and qid not in duplicates:
+            duplicates.append(qid)
+        seen.add(qid)
+    if duplicates:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Duplicate question IDs supplied: {duplicates}",
+        )
+
+    # Query all question IDs
+    found_questions = (
+        db.query(models.Question)
+        .filter(models.Question.id.in_(question_ids))
+        .all()
+    )
+    found_map = {q.id: q for q in found_questions}
+
+    missing_ids = [qid for qid in question_ids if qid not in found_map]
+    if missing_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"The following question IDs do not exist: {missing_ids}",
+        )
+
+    # Preserve requested order and calculate total_marks
+    ordered_questions = [found_map[qid] for qid in question_ids]
+    total_marks = sum(q.marks for q in ordered_questions)
+    return ordered_questions, total_marks
+
+
 @router.post("", response_model=schemas.ExamDetailResponse, status_code=status.HTTP_201_CREATED)
 def create_exam(
     exam_in: schemas.ExamCreate,
@@ -280,6 +328,9 @@ def create_exam(
 ):
     start_utc = ensure_utc(exam_in.start_time)
     end_utc = ensure_utc(exam_in.end_time)
+
+    # Validate questions first before creating the exam
+    ordered_questions, total_marks = validate_question_ids(db, exam_in.question_ids)
 
     # Validate enrollment targets if supplied during exam creation
     validated_candidate_ids = []
@@ -290,17 +341,6 @@ def create_exam(
         )
 
     exam_id = f"exm_{uuid.uuid4().hex[:12]}"
-
-    # Calculate total marks from question_ids
-    total_marks = 0.0
-    questions = []
-    if exam_in.question_ids:
-        questions = (
-            db.query(models.Question)
-            .filter(models.Question.id.in_(exam_in.question_ids))
-            .all()
-        )
-        total_marks = sum(q.marks for q in questions)
 
     new_exam = models.Exam(
         id=exam_id,
@@ -322,11 +362,11 @@ def create_exam(
     db.flush()
 
     # Link questions
-    if exam_in.question_ids:
-        for idx, qid in enumerate(exam_in.question_ids):
+    if ordered_questions:
+        for idx, q in enumerate(ordered_questions):
             eq = models.ExamQuestion(
                 exam_id=exam_id,
-                question_id=qid,
+                question_id=q.id,
                 display_order=idx + 1,
             )
             db.add(eq)
@@ -390,6 +430,12 @@ def update_exam(
                 detail="duration_minutes must be greater than 0",
             )
 
+    # Validate question_ids FIRST before touching database
+    ordered_questions = None
+    new_total_marks = None
+    if exam_in.question_ids is not None:
+        ordered_questions, new_total_marks = validate_question_ids(db, exam_in.question_ids)
+
     # Validate enrollment targets if supplied during update
     validated_candidate_ids = None
     if exam_in.enrolled_candidate_ids is not None:
@@ -401,8 +447,8 @@ def update_exam(
     # Lifecycle checks: prevent bypassing question count and schedule checks
     target_status = exam_in.status if exam_in.status is not None else exam.status
     target_q_count = (
-        len(exam_in.question_ids)
-        if exam_in.question_ids is not None
+        len(ordered_questions)
+        if ordered_questions is not None
         else len(exam.exam_questions)
     )
 
@@ -449,23 +495,17 @@ def update_exam(
     if exam_in.difficulty_distribution is not None:
         exam.difficulty_distribution = exam_in.difficulty_distribution
 
-    # If question_ids provided, replace ExamQuestions
-    if exam_in.question_ids is not None:
+    # If question_ids provided and validated, replace ExamQuestions and update total_marks
+    if ordered_questions is not None:
         db.query(models.ExamQuestion).filter(models.ExamQuestion.exam_id == exam_id).delete()
-        for idx, qid in enumerate(exam_in.question_ids):
+        for idx, q in enumerate(ordered_questions):
             eq = models.ExamQuestion(
                 exam_id=exam_id,
-                question_id=qid,
+                question_id=q.id,
                 display_order=idx + 1,
             )
             db.add(eq)
-        # Recalculate marks
-        questions = (
-            db.query(models.Question)
-            .filter(models.Question.id.in_(exam_in.question_ids))
-            .all()
-        )
-        exam.total_marks = sum(q.marks for q in questions)
+        exam.total_marks = new_total_marks
 
     # If enrolled_candidate_ids provided, update enrollments
     if validated_candidate_ids is not None:

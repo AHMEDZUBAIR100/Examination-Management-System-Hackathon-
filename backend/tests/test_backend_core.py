@@ -706,3 +706,173 @@ def test_full_question_validation_after_updates():
     assert res_switch_back.status_code == 400
     assert "at least 2 options" in res_switch_back.json()["detail"]
 
+
+def test_create_exam_with_unknown_question_id_fails_cleanly():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    headers = {"Authorization": f"Bearer {examiner_token}"}
+
+    now = datetime.now(timezone.utc)
+    res = client.post(
+        "/exams",
+        json={
+            "title": "Exam With Bogus Question",
+            "start_time": (now + timedelta(hours=1)).isoformat(),
+            "end_time": (now + timedelta(hours=3)).isoformat(),
+            "duration_minutes": 60,
+            "question_ids": ["qst_nonexistent_999"],
+        },
+        headers=headers,
+    )
+    assert res.status_code == 400
+    assert "qst_nonexistent_999" in res.json()["detail"]
+
+    # Verify no exam or ExamQuestion rows were created
+    db = TestingSessionLocal()
+    exam = db.query(models.Exam).filter(models.Exam.title == "Exam With Bogus Question").first()
+    assert exam is None
+    eq = db.query(models.ExamQuestion).filter(models.ExamQuestion.question_id == "qst_nonexistent_999").first()
+    assert eq is None
+    db.close()
+
+
+def test_update_exam_with_unknown_question_id_leaves_exam_unchanged():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    headers = {"Authorization": f"Bearer {examiner_token}"}
+
+    # 1. Create a valid question
+    res_q = client.post(
+        "/questions",
+        json={
+            "topic": "Security",
+            "difficulty": "easy",
+            "question_type": "written",
+            "prompt": "Explain principle of least privilege.",
+            "marks": 5.0,
+            "negative_marks": 0.0,
+        },
+        headers=headers,
+    )
+    assert res_q.status_code == 201
+    valid_qid = res_q.json()["id"]
+
+    # 2. Create exam with the valid question
+    now = datetime.now(timezone.utc)
+    res_exam = client.post(
+        "/exams",
+        json={
+            "title": "Valid Initial Exam",
+            "start_time": (now + timedelta(hours=1)).isoformat(),
+            "end_time": (now + timedelta(hours=3)).isoformat(),
+            "duration_minutes": 60,
+            "question_ids": [valid_qid],
+        },
+        headers=headers,
+    )
+    assert res_exam.status_code == 201
+    exam_id = res_exam.json()["id"]
+    assert res_exam.json()["total_marks"] == 5.0
+    assert res_exam.json()["question_ids"] == [valid_qid]
+
+    # 3. Attempt update with an unknown question ID
+    res_update_bad = client.patch(
+        f"/exams/{exam_id}",
+        json={"question_ids": [valid_qid, "qst_ghost_id_404"]},
+        headers=headers,
+    )
+    assert res_update_bad.status_code == 400
+    assert "qst_ghost_id_404" in res_update_bad.json()["detail"]
+
+    # 4. Verify existing exam, question associations, and total_marks are 100% unchanged
+    res_get = client.get(f"/exams/{exam_id}", headers=headers)
+    assert res_get.status_code == 200
+    exam_data = res_get.json()
+    assert exam_data["total_marks"] == 5.0
+    assert exam_data["question_count"] == 1
+    assert exam_data["question_ids"] == [valid_qid]
+
+
+def test_duplicate_question_ids_rejected():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    headers = {"Authorization": f"Bearer {examiner_token}"}
+
+    res_q = client.post(
+        "/questions",
+        json={
+            "topic": "Databases",
+            "difficulty": "medium",
+            "question_type": "written",
+            "prompt": "Explain ACID properties.",
+            "marks": 4.0,
+            "negative_marks": 0.0,
+        },
+        headers=headers,
+    )
+    assert res_q.status_code == 201
+    qid = res_q.json()["id"]
+
+    now = datetime.now(timezone.utc)
+    # Attempt create with duplicate question IDs
+    res_dup = client.post(
+        "/exams",
+        json={
+            "title": "Duplicate Question Exam",
+            "start_time": (now + timedelta(hours=1)).isoformat(),
+            "end_time": (now + timedelta(hours=3)).isoformat(),
+            "duration_minutes": 60,
+            "question_ids": [qid, qid],
+        },
+        headers=headers,
+    )
+    assert res_dup.status_code == 400
+    assert "Duplicate question IDs supplied" in res_dup.json()["detail"]
+
+    # Verify no exam was created
+    db = TestingSessionLocal()
+    assert db.query(models.Exam).filter(models.Exam.title == "Duplicate Question Exam").first() is None
+    db.close()
+
+
+def test_jwt_secret_startup_validation_non_development(monkeypatch):
+    from auth import validate_jwt_configuration, DEV_DEFAULT_SECRET
+
+    # In production without SECRET_KEY -> must raise RuntimeError
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="SECRET_KEY environment variable is required"):
+        validate_jwt_configuration()
+
+    # In production with too short SECRET_KEY -> must raise RuntimeError
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SECRET_KEY", "short-key-1234")
+    with pytest.raises(RuntimeError, match="must be at least 32 characters"):
+        validate_jwt_configuration()
+
+    # In production with default development SECRET_KEY -> must raise RuntimeError
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SECRET_KEY", DEV_DEFAULT_SECRET)
+    with pytest.raises(RuntimeError, match="Development default SECRET_KEY cannot be used"):
+        validate_jwt_configuration()
+
+    # In production with valid secure key -> returns key
+    secure_key = "a" * 32
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SECRET_KEY", secure_key)
+    assert validate_jwt_configuration() == secure_key
+
+
+def test_tokens_with_configured_secret_authenticate_successfully(monkeypatch):
+    custom_secret = "my-custom-test-secret-key-that-is-at-least-32-chars-long"
+    monkeypatch.setenv("SECRET_KEY", custom_secret)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    # Authenticate and receive token generated with the custom secret
+    res_login = client.post("/auth/login", json={"email": "examiner@exam.edu", "password": "Examiner123!"})
+    assert res_login.status_code == 200
+    token = res_login.json()["access_token"]
+
+    # Verify token authenticates successfully
+    res_me = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert res_me.status_code == 200
+    assert res_me.json()["email"] == "examiner@exam.edu"
+
+
