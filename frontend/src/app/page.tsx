@@ -21,7 +21,7 @@ export default function HomePage() {
         <section className="border-b border-blue-100 bg-gradient-to-b from-blue-50/90 to-white">
           <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
             <div className="max-w-3xl">
-              <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-[#1E3A8A]">
+              <div className="badge-3d inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-[#1E3A8A]">
                 <ShieldCheck className="h-3.5 w-3.5" />
                 Technoverse 5.0 · Secure Examination Platform
               </div>
@@ -37,14 +37,14 @@ export default function HomePage() {
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Link
                   href="/login"
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 transition-colors"
+                  className="btn-3d-primary inline-flex items-center gap-2 rounded-lg px-6 py-3 text-sm font-semibold shadow-md"
                 >
                   Enter Examination Portal
                   <ArrowRight className="h-4 w-4" />
                 </Link>
                 <Link
                   href="/verify"
-                  className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-5 py-3 text-sm font-semibold text-[#1E3A8A] hover:bg-blue-100/70 transition-colors"
+                  className="btn-3d-secondary inline-flex items-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold text-[#1E3A8A]"
                 >
                   <BadgeCheck className="h-4 w-4 text-emerald-600" />
                   Verify Official Scorecard
@@ -57,8 +57,8 @@ export default function HomePage() {
         {/* Architecture & Innovation Highlights */}
         <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-6 shadow-xs">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-[#1E3A8A] ring-1 ring-blue-200">
+            <div className="card-3d card-3d-interactive border-blue-200 bg-blue-50/70 p-6">
+              <div className="stat-card-3d flex h-10 w-10 items-center justify-center rounded-lg bg-white text-[#1E3A8A] ring-1 ring-blue-200 shadow-xs">
                 <Scale className="h-5 w-5" />
               </div>
               <h3 className="mt-4 text-base font-semibold text-slate-900">
@@ -70,8 +70,8 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-6 shadow-xs">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-emerald-700 ring-1 ring-emerald-200">
+            <div className="card-3d card-3d-interactive border-emerald-200 bg-emerald-50/70 p-6">
+              <div className="stat-card-3d flex h-10 w-10 items-center justify-center rounded-lg bg-white text-emerald-700 ring-1 ring-emerald-200 shadow-xs">
                 <WifiOff className="h-5 w-5" />
               </div>
               <h3 className="mt-4 text-base font-semibold text-slate-900">
@@ -83,8 +83,8 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-6 shadow-xs">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-amber-700 ring-1 ring-amber-200">
+            <div className="card-3d card-3d-interactive border-amber-200 bg-amber-50/70 p-6">
+              <div className="stat-card-3d flex h-10 w-10 items-center justify-center rounded-lg bg-white text-amber-700 ring-1 ring-amber-200 shadow-xs">
                 <Clock className="h-5 w-5" />
               </div>
               <h3 className="mt-4 text-base font-semibold text-slate-900">
@@ -96,8 +96,8 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-6 shadow-xs">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-sky-700 ring-1 ring-sky-200">
+            <div className="card-3d card-3d-interactive border-sky-200 bg-sky-50/70 p-6">
+              <div className="stat-card-3d flex h-10 w-10 items-center justify-center rounded-lg bg-white text-sky-700 ring-1 ring-sky-200 shadow-xs">
                 <Lock className="h-5 w-5" />
               </div>
               <h3 className="mt-4 text-base font-semibold text-slate-900">
@@ -111,7 +111,7 @@ export default function HomePage() {
           </div>
 
           {/* Role Portals Quick Reference */}
-          <div className="mt-10 rounded-xl border border-blue-200 bg-white/95 p-6 shadow-xs">
+          <div className="card-3d mt-10 p-6">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <Layers className="h-4 w-4 text-[#1E3A8A]" />
               Role-Based Portals
@@ -119,7 +119,7 @@ export default function HomePage() {
             <div className="mt-4 grid gap-4 sm:grid-cols-3">
               <Link
                 href="/login"
-                className="rounded-lg border border-sky-200 bg-sky-50/60 p-4 hover:border-[#1E3A8A] hover:bg-sky-50 transition-colors"
+                className="card-3d card-3d-interactive border-sky-200 bg-sky-50/60 p-4 hover:border-[#1E3A8A]"
               >
                 <p className="text-xs font-semibold uppercase tracking-wider text-sky-800">
                   Administrator
@@ -131,7 +131,7 @@ export default function HomePage() {
               </Link>
               <Link
                 href="/login"
-                className="rounded-lg border border-blue-200 bg-blue-50/60 p-4 hover:border-[#1E3A8A] hover:bg-blue-50 transition-colors"
+                className="card-3d card-3d-interactive border-blue-200 bg-blue-50/60 p-4 hover:border-[#1E3A8A]"
               >
                 <p className="text-xs font-semibold uppercase tracking-wider text-[#1E3A8A]">
                   Examiner
@@ -143,7 +143,7 @@ export default function HomePage() {
               </Link>
               <Link
                 href="/login"
-                className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-4 hover:border-emerald-600 hover:bg-emerald-50 transition-colors"
+                className="card-3d card-3d-interactive border-emerald-200 bg-emerald-50/60 p-4 hover:border-emerald-600"
               >
                 <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
                   Candidate

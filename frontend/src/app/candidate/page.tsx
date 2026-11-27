@@ -59,7 +59,9 @@ export default function CandidateDashboardPage() {
 
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Candidate Portal</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Candidate Assessment Portal
+          </h1>
           <p className="mt-1 text-sm text-slate-600">
             Access assigned examinations, resume active sessions, and view published scorecards.
           </p>
@@ -74,14 +76,15 @@ export default function CandidateDashboardPage() {
             const count = exams.filter(
               (e) => (e.availability_status || "available_now") === t.id
             ).length;
+            const active = tab === t.id;
             return (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id as AvailabilityStatus)}
-                className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-                  tab === t.id
-                    ? "bg-[#1E3A8A] text-white shadow-xs"
-                    : "bg-white/90 text-slate-700 border border-blue-200 hover:bg-blue-50"
+                className={`rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
+                  active
+                    ? "btn-3d-primary"
+                    : "btn-3d-secondary !font-medium"
                 }`}
               >
                 {t.label} ({count})
@@ -91,7 +94,7 @@ export default function CandidateDashboardPage() {
         </div>
 
         {error && (
-          <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          <div className="card-3d mt-4 border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-700">
             {error}
           </div>
         )}
@@ -101,9 +104,9 @@ export default function CandidateDashboardPage() {
             <Loader2 className="mx-auto h-8 w-8 animate-spin text-[#1E3A8A]" />
           </div>
         ) : filtered.length === 0 ? (
-          <div className="mt-8 rounded-2xl border border-dashed border-blue-300 bg-white/80 p-12 text-center">
-            <BookOpen className="mx-auto h-8 w-8 text-blue-200" />
-            <p className="mt-2 text-sm font-medium text-slate-600">
+          <div className="card-3d mt-8 border-dashed border-blue-300 p-12 text-center">
+            <BookOpen className="mx-auto h-8 w-8 text-blue-300" />
+            <p className="mt-2 text-sm font-semibold text-slate-700">
               No examinations in this category.
             </p>
           </div>
@@ -112,7 +115,7 @@ export default function CandidateDashboardPage() {
             {filtered.map((exam) => (
               <div
                 key={exam.id}
-                className="rounded-xl border border-blue-200 bg-gradient-to-br from-white to-blue-50/50 p-6 shadow-xs"
+                className="card-3d card-3d-interactive p-6 transition-all"
               >
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="space-y-1.5">
@@ -137,7 +140,7 @@ export default function CandidateDashboardPage() {
                       <button
                         onClick={() => handleStart(exam.id)}
                         disabled={startingId === exam.id}
-                        className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                        className="btn-3d-primary inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-semibold disabled:opacity-60"
                       >
                         {startingId === exam.id ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
@@ -149,7 +152,7 @@ export default function CandidateDashboardPage() {
                     )}
 
                     {tab === "upcoming" && (
-                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-[#1E3A8A]">
+                      <span className="badge-3d inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-4 py-2 text-xs font-semibold text-[#1E3A8A]">
                         <Clock className="h-4 w-4" /> Opens{" "}
                         {new Date(exam.start_time).toLocaleString()}
                       </span>
@@ -160,14 +163,14 @@ export default function CandidateDashboardPage() {
                         {exam.results_published ? (
                           <Link
                             href={`/candidate/results/${exam.my_attempt_id}`}
-                            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
+                            className="btn-3d-emerald inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold"
                           >
                             <Award className="h-4 w-4" />
                             View Scorecard
                           </Link>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 border border-amber-200">
-                            <CheckCircle2 className="h-4 w-4" /> Submitted · Awaiting Publication
+                          <span className="badge-3d inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 border-amber-200">
+                            <CheckCircle2 className="h-4 w-4 text-amber-600" /> Submitted · Awaiting Publication
                           </span>
                         )}
                       </div>

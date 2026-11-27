@@ -113,21 +113,21 @@ export default function ExaminerDashboardPage() {
           <div className="flex flex-wrap items-center gap-2.5">
             <Link
               href="/examiner/questions"
-              className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/80 px-3.5 py-2 text-sm font-medium text-[#1E3A8A] hover:bg-blue-100/70"
+              className="btn-3d-secondary inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold !text-[#1E3A8A]"
             >
               <BookOpen className="h-4 w-4 text-[#1E3A8A]" />
               Question Bank
             </Link>
             <Link
               href="/examiner/import"
-              className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-100/70"
+              className="btn-3d-secondary inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold !text-emerald-800"
             >
               <FileUp className="h-4 w-4 text-emerald-700" />
               Bulk Import
             </Link>
             <Link
               href="/examiner/exams/new"
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-800"
+              className="btn-3d-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold"
             >
               <Plus className="h-4 w-4" />
               Create Examination
@@ -142,14 +142,15 @@ export default function ExaminerDashboardPage() {
               tab === "all"
                 ? exams.length
                 : exams.filter((e) => e.status === tab).length;
+            const active = statusFilter === tab;
             return (
               <button
                 key={tab}
                 onClick={() => setStatusFilter(tab)}
-                className={`rounded-lg px-3.5 py-1.5 text-sm font-medium capitalize transition-colors ${
-                  statusFilter === tab
-                    ? "bg-[#1E3A8A] text-white shadow-xs"
-                    : "bg-white/90 text-slate-700 border border-blue-200 hover:bg-blue-50"
+                className={`rounded-lg px-3.5 py-1.5 text-sm font-semibold capitalize transition-all ${
+                  active
+                    ? "btn-3d-primary"
+                    : "btn-3d-secondary !font-medium"
                 }`}
               >
                 {tab} ({count})
@@ -159,7 +160,7 @@ export default function ExaminerDashboardPage() {
         </div>
 
         {error && (
-          <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          <div className="card-3d mt-4 border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-700">
             {error}
           </div>
         )}
@@ -170,7 +171,7 @@ export default function ExaminerDashboardPage() {
             <p className="mt-2 text-sm text-slate-500">Loading examinations...</p>
           </div>
         ) : filtered.length === 0 ? (
-          <div className="mt-8 rounded-2xl border border-dashed border-blue-300 bg-white/80 p-12 text-center">
+          <div className="card-3d mt-8 border-dashed border-blue-300 p-12 text-center">
             <p className="text-base font-semibold text-slate-800">
               No examinations in this category
             </p>
@@ -183,7 +184,7 @@ export default function ExaminerDashboardPage() {
             {filtered.map((exam) => (
               <div
                 key={exam.id}
-                className="rounded-xl border border-blue-200 bg-gradient-to-br from-white to-blue-50/50 p-6 shadow-xs transition-shadow hover:shadow-sm"
+                className="card-3d card-3d-interactive p-6 transition-all"
               >
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                   <div className="space-y-2">
@@ -232,10 +233,10 @@ export default function ExaminerDashboardPage() {
                     <button
                       onClick={() => handleSandboxPreview(exam.id)}
                       disabled={busyId === exam.id || exam.question_count === 0}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                      className="btn-3d-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold !text-amber-800 disabled:opacity-50"
                       title="Preview as Candidate without affecting analytics"
                     >
-                      <FlaskConical className="h-3.5 w-3.5" />
+                      <FlaskConical className="h-3.5 w-3.5 text-amber-600" />
                       Sandbox Preview
                     </button>
 
@@ -243,7 +244,7 @@ export default function ExaminerDashboardPage() {
                       <button
                         onClick={() => handlePublish(exam.id)}
                         disabled={busyId === exam.id}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                        className="btn-3d-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
                       >
                         <Rocket className="h-3.5 w-3.5" />
                         Publish
@@ -254,7 +255,7 @@ export default function ExaminerDashboardPage() {
                       <button
                         onClick={() => handleStatusChange(exam.id, "ongoing")}
                         disabled={busyId === exam.id}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        className="btn-3d-emerald inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
                       >
                         <Play className="h-3.5 w-3.5" />
                         Start Live
@@ -263,7 +264,7 @@ export default function ExaminerDashboardPage() {
 
                     <Link
                       href={`/examiner/exams/${exam.id}/edit`}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-blue-50"
+                      className="btn-3d-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       Edit
@@ -271,7 +272,7 @@ export default function ExaminerDashboardPage() {
 
                     <Link
                       href={`/examiner/exams/${exam.id}/monitor`}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100/70"
+                      className="btn-3d-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold !text-emerald-800"
                     >
                       <Activity className="h-3.5 w-3.5 text-emerald-600" />
                       Monitor
@@ -279,7 +280,7 @@ export default function ExaminerDashboardPage() {
 
                     <Link
                       href={`/examiner/exams/${exam.id}/grade`}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs font-semibold text-[#1E3A8A] hover:bg-blue-100/70"
+                      className="btn-3d-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold !text-[#1E3A8A]"
                     >
                       <CheckSquare className="h-3.5 w-3.5 text-[#1E3A8A]" />
                       Grade
@@ -287,7 +288,7 @@ export default function ExaminerDashboardPage() {
 
                     <Link
                       href={`/examiner/exams/${exam.id}/analytics`}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100/70"
+                      className="btn-3d-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold !text-indigo-800"
                     >
                       <BarChart3 className="h-3.5 w-3.5 text-indigo-600" />
                       Analytics

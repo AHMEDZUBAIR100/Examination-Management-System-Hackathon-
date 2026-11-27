@@ -85,9 +85,9 @@ export default function LoginPage() {
 
       <div className="flex-1 flex flex-col justify-center px-4 py-12 sm:px-6 lg:px-8">
         <div className="mx-auto w-full max-w-md">
-          <div className="overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm">
-            <div className="bg-blue-50/90 border-b border-blue-100 px-8 py-5 flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1E3A8A] text-white shadow-xs">
+          <div className="card-3d overflow-hidden border-blue-200 bg-white shadow-lg">
+            <div className="bg-gradient-to-r from-blue-50 via-white to-blue-50/70 border-b border-blue-100 px-8 py-5 flex items-center gap-3">
+              <div className="badge-3d flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-b from-[#2563eb] to-[#1E3A8A] text-white shadow-xs">
                 <ShieldCheck className="h-5 w-5" />
               </div>
               <div>
@@ -100,8 +100,8 @@ export default function LoginPage() {
 
             <div className="p-8">
               {error && (
-                <div className="mb-4 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="card-3d mb-4 flex items-start gap-2 border-rose-300 bg-rose-50 p-3 text-sm text-rose-700">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                   <span>{error}</span>
                 </div>
               )}
@@ -112,14 +112,14 @@ export default function LoginPage() {
                     Institutional Email
                   </label>
                   <div className="relative mt-1.5">
-                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-400" />
+                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-500" />
                     <input
                       type="email"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="examiner@exam.edu"
-                      className="w-full rounded-lg border border-blue-200 bg-blue-50/30 py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A8A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20"
+                      className="input-3d w-full py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400"
                     />
                   </div>
                 </div>
@@ -127,14 +127,14 @@ export default function LoginPage() {
                 <div>
                   <label className="block text-sm font-medium text-slate-700">Password</label>
                   <div className="relative mt-1.5">
-                    <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-400" />
+                    <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-500" />
                     <input
                       type="password"
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full rounded-lg border border-blue-200 bg-blue-50/30 py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A8A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20"
+                      className="input-3d w-full py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400"
                     />
                   </div>
                 </div>
@@ -142,7 +142,7 @@ export default function LoginPage() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-800 disabled:opacity-60 transition-colors"
+                  className="btn-3d-primary flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:opacity-60"
                 >
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                   Sign In
@@ -150,7 +150,7 @@ export default function LoginPage() {
               </form>
 
               {/* One-Click Demo Credentials */}
-              <div className="mt-7 rounded-xl border border-blue-100 bg-blue-50/40 p-4">
+              <div className="card-3d mt-7 border-blue-200 bg-blue-50/40 p-4">
                 <p className="text-xs font-semibold uppercase tracking-wider text-[#1E3A8A]">
                   One-Click Demo Credentials (SPEC.md §1.1)
                 </p>
@@ -167,7 +167,7 @@ export default function LoginPage() {
                           setPassword(acc.password);
                           performLogin(acc.email, acc.password);
                         }}
-                        className={`flex items-center gap-2.5 rounded-lg border p-2.5 text-left transition-all hover:shadow-xs ${acc.badge}`}
+                        className={`card-3d card-3d-interactive flex items-center gap-2.5 p-2.5 text-left ${acc.badge}`}
                       >
                         <Icon className="h-4 w-4 shrink-0" />
                         <div className="min-w-0">
