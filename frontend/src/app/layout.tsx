@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import BackgroundWatermark from "@/components/BackgroundWatermark";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -28,7 +29,8 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#F0F6FF] text-slate-900">
+      <body className="min-h-full flex flex-col bg-[#F0F6FF] text-slate-900 relative">
+        <BackgroundWatermark />
         {children}
       </body>
     </html>
