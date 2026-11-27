@@ -13,6 +13,7 @@ import {
   BadgeCheck,
   Menu,
   X,
+  LogIn,
 } from "lucide-react";
 import { clearAuth, getStoredUser } from "@/lib/api";
 import { User } from "@/lib/types";
@@ -130,8 +131,9 @@ export default function Navbar() {
           ) : pathname !== "/login" ? (
             <Link
               href="/login"
-              className="btn-3d-secondary px-4 py-2 text-sm font-bold text-[#1E3A8A]"
+              className="btn-3d-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-bold text-[#1E3A8A]"
             >
+              <LogIn className="h-4 w-4 text-[#1E3A8A]" />
               Sign In
             </Link>
           ) : null}

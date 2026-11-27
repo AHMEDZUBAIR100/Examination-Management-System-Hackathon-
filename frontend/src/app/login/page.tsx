@@ -14,6 +14,7 @@ import {
   GraduationCap,
   BookOpenCheck,
   BadgeCheck,
+  LogIn,
 } from "lucide-react";
 import { api } from "@/lib/api";
 
@@ -142,9 +143,13 @@ export default function LoginPage() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="btn-3d-primary flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:opacity-60"
+                  className="btn-3d-primary flex h-11 w-full items-center justify-center gap-2 rounded-lg text-sm font-semibold shadow-sm disabled:opacity-60"
                 >
-                  {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {loading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <LogIn className="h-4 w-4" />
+                  )}
                   Sign In
                 </button>
               </form>
