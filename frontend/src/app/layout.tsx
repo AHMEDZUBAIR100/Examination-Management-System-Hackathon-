@@ -31,7 +31,9 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col bg-[#F0F6FF] text-slate-900 relative">
         <BackgroundWatermark />
-        {children}
+        <div className="relative z-10 flex min-h-full flex-col flex-1">
+          {children}
+        </div>
       </body>
     </html>
   );

@@ -41,7 +41,7 @@ export default function ExamAnalyticsPage() {
   }, [examId]);
 
   return (
-    <div className="min-h-screen bg-[#F0F6FF]">
+    <div className="min-h-screen bg-transparent">
       <Navbar />
 
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">

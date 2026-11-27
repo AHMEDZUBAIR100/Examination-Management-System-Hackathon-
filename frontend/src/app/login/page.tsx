@@ -81,7 +81,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F0F6FF]">
+    <div className="min-h-screen flex flex-col bg-transparent">
       <Navbar />
 
       <div className="flex-1 flex flex-col justify-center px-4 py-12 sm:px-6 lg:px-8">

@@ -13,12 +13,12 @@ import Navbar from "@/components/Navbar";
 
 export default function HomePage() {
   return (
-    <div className="min-h-screen flex flex-col bg-[#F0F6FF]">
+    <div className="min-h-screen flex flex-col bg-transparent">
       <Navbar />
 
       <main className="flex-1">
         {/* Hero */}
-        <section className="border-b border-blue-100 bg-gradient-to-b from-blue-50/90 to-white">
+        <section className="border-b border-blue-100/80 bg-gradient-to-b from-blue-50/50 to-transparent">
           <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
             <div className="max-w-3xl">
               <div className="badge-3d inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-[#1E3A8A]">

@@ -35,7 +35,7 @@ export default function VerifyCodePage() {
   }, [code]);
 
   return (
-    <div className="min-h-screen bg-[#F0F6FF]">
+    <div className="min-h-screen bg-transparent">
       <Navbar />
 
       <main className="mx-auto max-w-xl px-4 py-14 sm:px-6">
