@@ -26,3 +26,7 @@ next-env.d.ts
 
 # Editor lock files
 .~lock.*#
+
+# Environment variables
+.env
+*.env
