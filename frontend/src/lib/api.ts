@@ -114,7 +114,17 @@ async function request<T>(
       let detail = `Request failed (${res.status})`;
       try {
         const errBody = await res.json();
-        detail = errBody.detail || errBody.message || detail;
+        if (Array.isArray(errBody.detail)) {
+          detail = errBody.detail
+            .map((e: { loc?: (string | number)[]; msg?: string }) =>
+              e?.msg
+                ? `${e.loc?.length ? `${e.loc[e.loc.length - 1]}: ` : ""}${e.msg}`
+                : JSON.stringify(e)
+            )
+            .join("; ");
+        } else {
+          detail = errBody.detail || errBody.message || detail;
+        }
       } catch {
         // ignore json parse error
       }
