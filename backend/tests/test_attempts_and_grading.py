@@ -599,3 +599,292 @@ def test_examiner_ownership_checks_for_submissions_and_grading():
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert res.status_code == 200
+
+
+def test_rbac_cannot_sync_or_submit_other_candidates_attempt():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    candidate_token = get_token("candidate@exam.edu", "Candidate123!")
+
+    db = TestingSessionLocal()
+    cand2 = db.query(models.User).filter(models.User.email == "candidate2@exam.edu").first()
+    if not cand2:
+        cand2 = models.User(
+            id="usr_cand_2",
+            email="candidate2@exam.edu",
+            full_name="Bob Jones",
+            hashed_password=get_password_hash("Candidate123!"),
+            role="candidate",
+            is_active=True,
+        )
+        db.add(cand2)
+        db.commit()
+    db.close()
+    candidate2_token = get_token("candidate2@exam.edu", "Candidate123!")
+
+    q1 = create_test_question(examiner_token, "Security", "easy", "single_mcq")
+    exam = create_and_publish_exam(examiner_token, [q1["id"]], ["usr_cand_1", "usr_cand_2"])
+
+    # Candidate 1 starts attempt
+    start_res = client.post(f"/exams/{exam['id']}/start", headers={"Authorization": f"Bearer {candidate_token}"})
+    attempt_id = start_res.json()["attempt_id"]
+
+    # Candidate 2 attempts to sync Candidate 1's attempt -> 403 Forbidden
+    res_sync_cand2 = client.post(
+        f"/attempts/{attempt_id}/sync",
+        json={"answers": [{"question_id": q1["id"], "selected_option_ids": ["opt_1"]}]},
+        headers={"Authorization": f"Bearer {candidate2_token}"},
+    )
+    assert res_sync_cand2.status_code == 403
+
+    # Examiner attempts to sync Candidate 1's attempt -> 403 Forbidden
+    res_sync_examiner = client.post(
+        f"/attempts/{attempt_id}/sync",
+        json={"answers": [{"question_id": q1["id"], "selected_option_ids": ["opt_1"]}]},
+        headers={"Authorization": f"Bearer {examiner_token}"},
+    )
+    assert res_sync_examiner.status_code == 403
+
+    # Candidate 2 attempts to submit Candidate 1's attempt -> 403 Forbidden
+    res_submit_cand2 = client.post(
+        f"/attempts/{attempt_id}/submit",
+        json={"answers": []},
+        headers={"Authorization": f"Bearer {candidate2_token}"},
+    )
+    assert res_submit_cand2.status_code == 403
+
+    # Examiner attempts to submit Candidate 1's attempt -> 403 Forbidden
+    res_submit_examiner = client.post(
+        f"/attempts/{attempt_id}/submit",
+        json={"answers": []},
+        headers={"Authorization": f"Bearer {examiner_token}"},
+    )
+    assert res_submit_examiner.status_code == 403
+
+
+def test_submit_rejects_late_answers_past_grace_period():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    candidate_token = get_token("candidate@exam.edu", "Candidate123!")
+
+    q1 = create_test_question(examiner_token, "ClockSecurity", "easy", "single_mcq", marks=3.0)
+    exam = create_and_publish_exam(examiner_token, [q1["id"]], ["usr_cand_1"])
+
+    start_res = client.post(f"/exams/{exam['id']}/start", headers={"Authorization": f"Bearer {candidate_token}"})
+    attempt_id = start_res.json()["attempt_id"]
+
+    # Expire attempt in DB past 10s grace
+    db = TestingSessionLocal()
+    att = db.query(models.Attempt).filter(models.Attempt.id == attempt_id).first()
+    past_expiry = datetime.now(timezone.utc) - timedelta(minutes=15)
+    att.expires_at = past_expiry
+    db.commit()
+    db.close()
+
+    # Candidate tries to submit late answers past grace buffer
+    submit_res = client.post(
+        f"/attempts/{attempt_id}/submit",
+        json={"answers": [{"question_id": q1["id"], "selected_option_ids": ["opt_1"]}]},
+        headers={"Authorization": f"Bearer {candidate_token}"},
+    )
+    assert submit_res.status_code == 200
+    res_data = submit_res.json()
+    assert res_data["status"] == "graded"
+    # Late answer MUST have been rejected/ignored -> score is 0.0
+    assert res_data["total_score"] == 0.0
+    # submitted_at must be frozen to expires_at
+    assert res_data["submitted_at"].startswith(past_expiry.strftime("%Y-%m-%d"))
+
+
+def test_batch_sync_and_submit_deduplication():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    candidate_token = get_token("candidate@exam.edu", "Candidate123!")
+
+    q1 = create_test_question(examiner_token, "Dedup", "easy", "single_mcq")
+    exam = create_and_publish_exam(examiner_token, [q1["id"]], ["usr_cand_1"])
+
+    start_res = client.post(f"/exams/{exam['id']}/start", headers={"Authorization": f"Bearer {candidate_token}"})
+    attempt_id = start_res.json()["attempt_id"]
+
+    # Sync batch with multiple duplicates for the same question_id
+    sync_res = client.post(
+        f"/attempts/{attempt_id}/sync",
+        json={
+            "answers": [
+                {"question_id": q1["id"], "selected_option_ids": ["opt_2"]},
+                {"question_id": q1["id"], "selected_option_ids": ["opt_1"]},
+                {"question_id": "qst_bogus_not_in_exam", "selected_option_ids": ["opt_1"]},
+            ]
+        },
+        headers={"Authorization": f"Bearer {candidate_token}"},
+    )
+    assert sync_res.status_code == 200
+    assert sync_res.json()["synced_count"] == 2  # Bogus question ignored
+
+    # Verify database has exactly 1 AttemptAnswer row for q1 and 0 for bogus
+    db = TestingSessionLocal()
+    ans_q1 = db.query(models.AttemptAnswer).filter(
+        models.AttemptAnswer.attempt_id == attempt_id,
+        models.AttemptAnswer.question_id == q1["id"]
+    ).all()
+    assert len(ans_q1) == 1
+    assert ans_q1[0].selected_option_ids == ["opt_1"]
+
+    ans_bogus = db.query(models.AttemptAnswer).filter(
+        models.AttemptAnswer.attempt_id == attempt_id,
+        models.AttemptAnswer.question_id == "qst_bogus_not_in_exam"
+    ).all()
+    assert len(ans_bogus) == 0
+    db.close()
+
+
+def test_manual_grade_overrides_objective_question_and_sets_status_graded():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    candidate_token = get_token("candidate@exam.edu", "Candidate123!")
+
+    q1 = create_test_question(examiner_token, "Override", "easy", "single_mcq", marks=2.0)
+    q2 = create_test_question(examiner_token, "Override", "hard", "written", marks=5.0)
+    exam = create_and_publish_exam(examiner_token, [q1["id"], q2["id"]], ["usr_cand_1"])
+
+    start_res = client.post(f"/exams/{exam['id']}/start", headers={"Authorization": f"Bearer {candidate_token}"})
+    attempt_id = start_res.json()["attempt_id"]
+
+    # Candidate answers MCQ incorrectly (opt_2 instead of opt_1), leaves written blank
+    client.post(
+        f"/attempts/{attempt_id}/submit",
+        json={"answers": [{"question_id": q1["id"], "selected_option_ids": ["opt_2"]}]},
+        headers={"Authorization": f"Bearer {candidate_token}"},
+    )
+
+    # Examiner overrides MCQ score to 1.5 marks
+    grade_res = client.post(
+        f"/attempts/{attempt_id}/grade",
+        json={"grades": [{"question_id": q1["id"], "awarded_marks": 1.5, "feedback": "Partial credit granted"}]},
+        headers={"Authorization": f"Bearer {examiner_token}"},
+    )
+    assert grade_res.status_code == 200
+    graded_data = grade_res.json()
+    assert graded_data["status"] == "graded"
+    assert graded_data["objective_score"] == 1.5
+    assert graded_data["total_score"] == 1.5
+
+
+def test_expired_in_progress_attempt_auto_finalized_on_dashboard_and_submissions():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    candidate_token = get_token("candidate@exam.edu", "Candidate123!")
+
+    q1 = create_test_question(examiner_token, "AutoFinalize", "easy", "single_mcq", marks=2.0)
+    exam = create_and_publish_exam(examiner_token, [q1["id"]], ["usr_cand_1"])
+
+    start_res = client.post(f"/exams/{exam['id']}/start", headers={"Authorization": f"Bearer {candidate_token}"})
+    attempt_id = start_res.json()["attempt_id"]
+
+    # Candidate syncs answer while in-progress
+    client.post(
+        f"/attempts/{attempt_id}/sync",
+        json={"answers": [{"question_id": q1["id"], "selected_option_ids": ["opt_1"]}]},
+        headers={"Authorization": f"Bearer {candidate_token}"},
+    )
+
+    # Simulate candidate abandoned session and attempt expired
+    db = TestingSessionLocal()
+    att = db.query(models.Attempt).filter(models.Attempt.id == attempt_id).first()
+    att.expires_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+    db.commit()
+    db.close()
+
+    # Candidate visits /exams -> detail computes availability_status="completed" and auto-finalizes
+    exams_res = client.get("/exams", headers={"Authorization": f"Bearer {candidate_token}"})
+    assert exams_res.status_code == 200
+    candidate_exam = next(e for e in exams_res.json() if e["id"] == exam["id"])
+    assert candidate_exam["my_attempt_status"] == "graded"
+    assert candidate_exam["availability_status"] == "completed"
+
+    # Examiner views submissions -> attempt is finalized with objective_score=2.0
+    subs_res = client.get(
+        f"/exams/{exam['id']}/submissions",
+        headers={"Authorization": f"Bearer {examiner_token}"},
+    )
+    assert subs_res.status_code == 200
+    submission = next(s for s in subs_res.json() if s["attempt_id"] == attempt_id)
+    assert submission["status"] == "graded"
+    assert submission["objective_score"] == 2.0
+
+
+def test_incident_event_missing_optional_fields():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    candidate_token = get_token("candidate@exam.edu", "Candidate123!")
+
+    q1 = create_test_question(examiner_token, "IncidentOpt", "easy", "single_mcq")
+    exam = create_and_publish_exam(examiner_token, [q1["id"]], ["usr_cand_1"])
+
+    start_res = client.post(f"/exams/{exam['id']}/start", headers={"Authorization": f"Bearer {candidate_token}"})
+    attempt_id = start_res.json()["attempt_id"]
+
+    # Send incident event with only "type" (no timestamp or details)
+    sync_res = client.post(
+        f"/attempts/{attempt_id}/sync",
+        json={
+            "answers": [],
+            "incident_events": [{"type": "tab_hidden"}]
+        },
+        headers={"Authorization": f"Bearer {candidate_token}"},
+    )
+    assert sync_res.status_code == 200
+
+
+def test_completed_attempts_protected_from_user_and_exam_deletion_and_fresh_sandbox():
+    admin_token = get_token("admin@exam.edu", "Admin123!")
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    candidate_token = get_token("candidate@exam.edu", "Candidate123!")
+
+    q1 = create_test_question(examiner_token, "Retention", "easy", "single_mcq", marks=2.0)
+    q2 = create_test_question(examiner_token, "Retention", "medium", "single_mcq", marks=3.0)
+
+    exam = create_and_publish_exam(examiner_token, [q1["id"]], ["usr_cand_1"])
+
+    # 1. Examiner launches sandbox preview with 1 question
+    sbx1 = client.post(
+        f"/exams/{exam['id']}/start?sandbox=true",
+        headers={"Authorization": f"Bearer {examiner_token}"},
+    )
+    assert sbx1.status_code == 200
+    assert len(sbx1.json()["questions"]) == 1
+
+    # Examiner exits sandbox without submitting, adds q2 to exam, and re-launches sandbox preview
+    client.patch(
+        f"/exams/{exam['id']}",
+        json={"question_ids": [q1["id"], q2["id"]]},
+        headers={"Authorization": f"Bearer {examiner_token}"},
+    )
+    sbx2 = client.post(
+        f"/exams/{exam['id']}/start?sandbox=true",
+        headers={"Authorization": f"Bearer {examiner_token}"},
+    )
+    assert sbx2.status_code == 200
+    assert len(sbx2.json()["questions"]) == 2
+    assert sbx2.json()["total_marks"] == 5.0
+
+    # 2. Candidate completes and submits a real attempt
+    start_res = client.post(f"/exams/{exam['id']}/start", headers={"Authorization": f"Bearer {candidate_token}"})
+    att_id = start_res.json()["attempt_id"]
+    sub_res = client.post(
+        f"/attempts/{att_id}/submit",
+        json={"answers": [{"question_id": q1["id"], "selected_option_ids": ["opt_1"]}]},
+        headers={"Authorization": f"Bearer {candidate_token}"},
+    )
+    assert sub_res.status_code == 200
+
+    # 3. Attempting to delete the exam with recorded candidate attempts is rejected (400)
+    del_exam_res = client.delete(
+        f"/exams/{exam['id']}",
+        headers={"Authorization": f"Bearer {examiner_token}"},
+    )
+    assert del_exam_res.status_code == 400
+    assert "recorded candidate attempts" in del_exam_res.json()["detail"]
+
+    # 4. Attempting to delete the candidate user with recorded attempts is rejected (400)
+    del_user_res = client.delete(
+        "/admin/users/usr_cand_1",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert del_user_res.status_code == 400
+    assert "recorded examination attempts" in del_user_res.json()["detail"]
