@@ -31,6 +31,7 @@ class User(Base):
 
     created_questions = relationship("Question", back_populates="creator")
     created_exams = relationship("Exam", back_populates="creator")
+    created_announcements = relationship("Announcement", back_populates="creator")
     enrollments = relationship("ExamEnrollment", back_populates="candidate", cascade="all, delete-orphan")
     attempts = relationship("Attempt", back_populates="candidate", cascade="all, delete-orphan")
 
@@ -49,7 +50,7 @@ class Question(Base):
     negative_marks = Column(Float, default=0.0, nullable=False)
     marking_scheme = Column(String, default="exact", nullable=False)  # "exact" | "partial"
     explanation = Column(Text, nullable=True)
-    created_by = Column(String, ForeignKey("users.id"), nullable=True)
+    created_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=utc_now, nullable=False)
 
     creator = relationship("User", back_populates="created_questions")
@@ -72,7 +73,7 @@ class Exam(Base):
     randomize_options = Column(Boolean, default=True, nullable=False)
     balanced_difficulty = Column(Boolean, default=True, nullable=False)
     difficulty_distribution = Column(JSON, nullable=True)  # {"easy": int, "medium": int, "hard": int}
-    created_by = Column(String, ForeignKey("users.id"), nullable=True)
+    created_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=utc_now, nullable=False)
 
     creator = relationship("User", back_populates="created_exams")
@@ -189,7 +190,8 @@ class Announcement(Base):
     id = Column(String, primary_key=True, index=True)
     exam_id = Column(String, ForeignKey("exams.id", ondelete="CASCADE"), index=True, nullable=False)
     message = Column(Text, nullable=False)
-    created_by = Column(String, ForeignKey("users.id"), nullable=True)
+    created_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=utc_now, nullable=False)
 
     exam = relationship("Exam", back_populates="announcements")
+    creator = relationship("User", back_populates="created_announcements")

@@ -187,10 +187,10 @@ def format_exam_detail(exam: models.Exam, db: Session, user: models.User) -> sch
         balanced_difficulty=exam.balanced_difficulty,
         difficulty_distribution=exam.difficulty_distribution,
         question_count=question_count,
-        question_ids=q_ids,
+        question_ids=q_ids if user.role in ["admin", "examiner"] else [],
         questions=questions_list,
         enrolled_candidate_count=cand_count,
-        enrolled_candidate_ids=cand_ids,
+        enrolled_candidate_ids=cand_ids if user.role in ["admin", "examiner"] else [],
         enrolled_candidates=enrolled_candidates_list,
         created_by=exam.created_by,
         created_at=ensure_utc(exam.created_at),
@@ -492,7 +492,7 @@ def update_exam(
         exam.randomize_options = exam_in.randomize_options
     if exam_in.balanced_difficulty is not None:
         exam.balanced_difficulty = exam_in.balanced_difficulty
-    if exam_in.difficulty_distribution is not None:
+    if "difficulty_distribution" in exam_in.model_fields_set:
         exam.difficulty_distribution = exam_in.difficulty_distribution
 
     # If question_ids provided and validated, replace ExamQuestions and update total_marks

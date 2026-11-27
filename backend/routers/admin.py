@@ -112,6 +112,18 @@ def update_user(
             detail="User not found",
         )
 
+    if user.id == current_user.id:
+        if user_in.is_active is False:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot deactivate your own admin account",
+            )
+        if user_in.role is not None and user_in.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot demote your own admin account",
+            )
+
     if user_in.email is not None:
         normalized_email = user_in.email.strip().lower()
         if normalized_email != user.email:
@@ -152,6 +164,23 @@ def delete_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",
         )
+
+    if user.id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot delete your own admin account",
+        )
+
+    # Nullify created_by references before deleting user to avoid FK constraint failures
+    db.query(models.Question).filter(models.Question.created_by == user_id).update(
+        {models.Question.created_by: None}, synchronize_session=False
+    )
+    db.query(models.Exam).filter(models.Exam.created_by == user_id).update(
+        {models.Exam.created_by: None}, synchronize_session=False
+    )
+    db.query(models.Announcement).filter(models.Announcement.created_by == user_id).update(
+        {models.Announcement.created_by: None}, synchronize_session=False
+    )
 
     db.delete(user)
     db.commit()

@@ -149,7 +149,7 @@ def update_question(
     )
     target_explanation = (
         question_in.explanation
-        if question_in.explanation is not None
+        if "explanation" in question_in.model_fields_set
         else question.explanation
     )
 

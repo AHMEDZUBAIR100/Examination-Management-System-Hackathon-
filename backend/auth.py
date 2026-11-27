@@ -7,8 +7,10 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
-from database import get_db
+from database import get_db, load_dotenv_file
 import models
+
+load_dotenv_file()
 
 # Architecture note: PyJWT and direct bcrypt are intentionally used in place of passlib/python-jose.
 # Passlib relies on the deprecated/removed stdlib 'crypt' module (PEP 594), whereas direct bcrypt
@@ -134,6 +136,9 @@ def require_examiner(current_user: models.User = Depends(get_current_active_user
             detail="Examiner privileges required"
         )
     return current_user
+
+
+require_examiner_or_admin = require_examiner
 
 
 def require_candidate(current_user: models.User = Depends(get_current_active_user)) -> models.User:

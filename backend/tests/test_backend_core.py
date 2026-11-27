@@ -1,4 +1,7 @@
 import os
+import sys
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 os.environ.setdefault("ENVIRONMENT", "test")
 
 import pytest
@@ -907,5 +910,164 @@ def test_tokens_with_configured_secret_authenticate_successfully(monkeypatch):
     res_me = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert res_me.status_code == 200
     assert res_me.json()["email"] == "examiner@exam.edu"
+
+
+def test_dotenv_file_loader(tmp_path, monkeypatch):
+    from database import load_dotenv_file
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("ENVIRONMENT=development\nCUSTOM_TEST_VAR='hello_world'\n# COMMENT=ignored\n", encoding="utf-8")
+
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("CUSTOM_TEST_VAR", raising=False)
+
+    load_dotenv_file(env_file)
+    assert os.getenv("ENVIRONMENT") == "development"
+    assert os.getenv("CUSTOM_TEST_VAR") == "hello_world"
+
+
+def test_require_examiner_or_admin_alias():
+    from auth import require_examiner, require_examiner_or_admin
+
+    assert require_examiner_or_admin is require_examiner
+
+
+def test_admin_delete_user_with_created_records_and_self_protection():
+    admin_token = get_token("admin@exam.edu", "Admin123!")
+    ex2_token = get_token("examiner2@exam.edu", "Examiner123!")
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    ex2_headers = {"Authorization": f"Bearer {ex2_token}"}
+
+    # 1. Admin cannot delete, deactivate, or demote their own account
+    res_self_del = client.delete("/admin/users/usr_admin_1", headers=admin_headers)
+    assert res_self_del.status_code == 400
+    assert "own admin account" in res_self_del.json()["detail"]
+
+    res_self_deact = client.patch("/admin/users/usr_admin_1", json={"is_active": False}, headers=admin_headers)
+    assert res_self_deact.status_code == 400
+
+    res_self_demote = client.patch("/admin/users/usr_admin_1", json={"role": "candidate"}, headers=admin_headers)
+    assert res_self_demote.status_code == 400
+
+    # 2. Examiner 2 creates a question, exam, and announcement, then Admin deletes Examiner 2
+    res_q = client.post(
+        "/questions",
+        json={
+            "topic": "Compilers",
+            "difficulty": "medium",
+            "question_type": "written",
+            "prompt": "What is SSA form?",
+            "marks": 3.0,
+            "negative_marks": 0.0,
+        },
+        headers=ex2_headers,
+    )
+    assert res_q.status_code == 201
+    qid = res_q.json()["id"]
+
+    now = datetime.now(timezone.utc)
+    res_exam = client.post(
+        "/exams",
+        json={
+            "title": "Examiner 2 Exam",
+            "start_time": (now + timedelta(hours=1)).isoformat(),
+            "end_time": (now + timedelta(hours=3)).isoformat(),
+            "duration_minutes": 45,
+            "question_ids": [qid],
+        },
+        headers=ex2_headers,
+    )
+    assert res_exam.status_code == 201
+    exam_id = res_exam.json()["id"]
+
+    db = TestingSessionLocal()
+    db.add(
+        models.Announcement(
+            id="anc_test_fk",
+            exam_id=exam_id,
+            message="Test FK announcement",
+            created_by="usr_examiner_2",
+        )
+    )
+    db.commit()
+    db.close()
+
+    # Delete Examiner 2 -> must succeed without ForeignKey IntegrityError
+    res_del_ex2 = client.delete("/admin/users/usr_examiner_2", headers=admin_headers)
+    assert res_del_ex2.status_code == 200
+    assert res_del_ex2.json()["deleted"] is True
+
+
+def test_clear_nullable_fields_and_candidate_privacy_and_cors():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    candidate_token = get_token("candidate@exam.edu", "Candidate123!")
+    ex_headers = {"Authorization": f"Bearer {examiner_token}"}
+    cand_headers = {"Authorization": f"Bearer {candidate_token}"}
+
+    # 1. Create question with explanation and clear it to null via PATCH
+    res_q = client.post(
+        "/questions",
+        json={
+            "topic": "Networks",
+            "difficulty": "easy",
+            "question_type": "written",
+            "prompt": "Explain TCP 3-way handshake.",
+            "marks": 3.0,
+            "negative_marks": 0.0,
+            "explanation": "Initial explanation",
+        },
+        headers=ex_headers,
+    )
+    assert res_q.status_code == 201
+    qid = res_q.json()["id"]
+    assert res_q.json()["explanation"] == "Initial explanation"
+
+    res_clear_exp = client.patch(f"/questions/{qid}", json={"explanation": None}, headers=ex_headers)
+    assert res_clear_exp.status_code == 200
+    assert res_clear_exp.json()["explanation"] is None
+
+    # 2. Create exam with difficulty_distribution and clear it to null via PATCH
+    now = datetime.now(timezone.utc)
+    res_exam = client.post(
+        "/exams",
+        json={
+            "title": "Quota Test Exam",
+            "start_time": (now - timedelta(minutes=10)).isoformat(),
+            "end_time": (now + timedelta(hours=2)).isoformat(),
+            "duration_minutes": 45,
+            "difficulty_distribution": {"easy": 1, "medium": 0, "hard": 0},
+            "question_ids": [qid],
+            "enrolled_candidate_ids": ["usr_cand_1"],
+        },
+        headers=ex_headers,
+    )
+    assert res_exam.status_code == 201
+    exam_id = res_exam.json()["id"]
+    assert res_exam.json()["difficulty_distribution"] == {"easy": 1, "medium": 0, "hard": 0}
+
+    res_clear_dist = client.patch(f"/exams/{exam_id}", json={"difficulty_distribution": None}, headers=ex_headers)
+    assert res_clear_dist.status_code == 200
+    assert res_clear_dist.json()["difficulty_distribution"] is None
+
+    # 3. Publish exam and verify candidate privacy (question_ids and enrolled_candidate_ids hidden)
+    client.post(f"/exams/{exam_id}/publish", headers=ex_headers)
+    res_cand_detail = client.get(f"/exams/{exam_id}", headers=cand_headers)
+    assert res_cand_detail.status_code == 200
+    cand_data = res_cand_detail.json()
+    assert cand_data["question_count"] == 1
+    assert cand_data["enrolled_candidate_count"] == 1
+    assert cand_data["question_ids"] == []
+    assert cand_data["enrolled_candidate_ids"] == []
+
+    # 4. Verify CORS allows external/LAN origin
+    res_cors = client.options(
+        "/health",
+        headers={
+            "Origin": "http://192.168.1.50:3000",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert res_cors.headers.get("access-control-allow-origin") == "http://192.168.1.50:3000"
+
 
 

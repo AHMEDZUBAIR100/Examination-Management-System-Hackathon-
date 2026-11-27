@@ -1,6 +1,25 @@
 import os
+from pathlib import Path
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker
+
+
+def load_dotenv_file(dotenv_path: Path | None = None) -> None:
+    path = dotenv_path or (Path(__file__).resolve().parent / ".env")
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip("'").strip('"')
+        if key:
+            os.environ.setdefault(key, value)
+
+
+load_dotenv_file()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./exam_system.db")
 
