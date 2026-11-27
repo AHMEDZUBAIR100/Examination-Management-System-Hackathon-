@@ -33,7 +33,7 @@ class User(Base):
     created_exams = relationship("Exam", back_populates="creator")
     created_announcements = relationship("Announcement", back_populates="creator")
     enrollments = relationship("ExamEnrollment", back_populates="candidate", cascade="all, delete-orphan")
-    attempts = relationship("Attempt", back_populates="candidate", cascade="all, delete-orphan")
+    attempts = relationship("Attempt", back_populates="candidate")
 
 
 class Question(Base):
@@ -54,7 +54,7 @@ class Question(Base):
     created_at = Column(DateTime, default=utc_now, nullable=False)
 
     creator = relationship("User", back_populates="created_questions")
-    exam_associations = relationship("ExamQuestion", back_populates="question", cascade="all, delete-orphan")
+    exam_associations = relationship("ExamQuestion", back_populates="question")
 
 
 class Exam(Base):
@@ -79,7 +79,7 @@ class Exam(Base):
     creator = relationship("User", back_populates="created_exams")
     exam_questions = relationship("ExamQuestion", back_populates="exam", cascade="all, delete-orphan", order_by="ExamQuestion.display_order")
     enrollments = relationship("ExamEnrollment", back_populates="exam", cascade="all, delete-orphan")
-    attempts = relationship("Attempt", back_populates="exam", cascade="all, delete-orphan")
+    attempts = relationship("Attempt", back_populates="exam")
     announcements = relationship("Announcement", back_populates="exam", cascade="all, delete-orphan")
 
 
@@ -88,7 +88,7 @@ class ExamQuestion(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     exam_id = Column(String, ForeignKey("exams.id", ondelete="CASCADE"), index=True, nullable=False)
-    question_id = Column(String, ForeignKey("questions.id", ondelete="CASCADE"), index=True, nullable=False)
+    question_id = Column(String, ForeignKey("questions.id", ondelete="RESTRICT"), index=True, nullable=False)
     display_order = Column(Integer, default=0, nullable=False)
 
     exam = relationship("Exam", back_populates="exam_questions")
@@ -111,8 +111,8 @@ class Attempt(Base):
     __tablename__ = "attempts"
 
     id = Column(String, primary_key=True, index=True)
-    exam_id = Column(String, ForeignKey("exams.id", ondelete="CASCADE"), index=True, nullable=False)
-    candidate_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    exam_id = Column(String, ForeignKey("exams.id", ondelete="RESTRICT"), index=True, nullable=False)
+    candidate_id = Column(String, ForeignKey("users.id", ondelete="RESTRICT"), index=True, nullable=False)
     is_sandbox = Column(Boolean, default=False, nullable=False)
     status = Column(String, default="in_progress", nullable=False)  # "in_progress" | "submitted" | "graded"
     started_at = Column(DateTime, nullable=False)
