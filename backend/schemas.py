@@ -1,6 +1,12 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any, Literal
 from pydantic import BaseModel, Field, ConfigDict, model_validator
+
+
+def normalize_utc_datetime(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 # --- User Schemas ---
@@ -187,6 +193,8 @@ class ExamBase(BaseModel):
 class ExamCreate(ExamBase):
     @model_validator(mode="after")
     def validate_times(self):
+        self.start_time = normalize_utc_datetime(self.start_time)
+        self.end_time = normalize_utc_datetime(self.end_time)
         if self.end_time <= self.start_time:
             raise ValueError("end_time must be after start_time")
         if self.duration_minutes <= 0:
@@ -207,6 +215,17 @@ class ExamUpdate(BaseModel):
     difficulty_distribution: Optional[Dict[str, int]] = None
     question_ids: Optional[List[str]] = None
     enrolled_candidate_ids: Optional[List[str]] = None
+
+    @model_validator(mode="after")
+    def normalize_optional_times(self):
+        if self.start_time is not None:
+            self.start_time = normalize_utc_datetime(self.start_time)
+        if self.end_time is not None:
+            self.end_time = normalize_utc_datetime(self.end_time)
+        if self.start_time is not None and self.end_time is not None:
+            if self.end_time <= self.start_time:
+                raise ValueError("end_time must be after start_time")
+        return self
 
 
 class ExamStatusUpdate(BaseModel):
@@ -328,8 +347,8 @@ class SyncAnswerItem(BaseModel):
 class IncidentEventItem(BaseModel):
     type: Optional[str] = None
     event_type: Optional[str] = None
-    timestamp: str
-    details: str
+    timestamp: Optional[str] = None
+    details: Optional[str] = None
 
 
 class AttemptSyncRequest(BaseModel):
