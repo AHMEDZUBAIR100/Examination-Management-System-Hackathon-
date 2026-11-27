@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from database import engine, Base
 import models
 import auth as auth_core
-from routers import auth, admin, questions, exams
+from routers import auth, admin, questions, exams, attempts, grading
 
 
 @asynccontextmanager
@@ -56,9 +56,13 @@ app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(questions.router)
 app.include_router(exams.router)
+app.include_router(attempts.router)
+app.include_router(grading.router)
 
 # Also mount under /api/v1 prefix for full frontend/client compatibility
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(questions.router, prefix="/api/v1")
 app.include_router(exams.router, prefix="/api/v1")
+app.include_router(attempts.router, prefix="/api/v1")
+app.include_router(grading.router, prefix="/api/v1")
