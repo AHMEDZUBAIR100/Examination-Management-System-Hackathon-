@@ -42,7 +42,7 @@ git init
 git add .
 git commit -m "chore: initial repo structure and locked SPEC.md"
 git branch -M main
-git remote add origin <YOUR_GITHUB_REPO_URL>
+git remote add origin https://github.com/AHMEDZUBAIR100/Examination-Management-System-Hackathon-.git
 git push -u origin main
 
 # Create integration branch
