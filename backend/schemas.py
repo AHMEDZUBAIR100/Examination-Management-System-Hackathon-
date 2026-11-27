@@ -487,3 +487,135 @@ class AttemptResultResponse(BaseModel):
     pdf_download_url: Optional[str] = None
     breakdown: List[QuestionBreakdownItem]
 
+
+# --- Phase 2: Live Monitoring & Announcements Schemas ---
+class MonitorSummary(BaseModel):
+    total_enrolled: int
+    active_count: int
+    submitted_count: int
+    interrupted_count: int
+    not_started_count: int
+
+
+class IncidentLogItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    event_type: str
+    timestamp: str
+    details: str
+
+
+class MonitorCandidateItem(BaseModel):
+    candidate_id: str
+    candidate_name: str
+    candidate_email: str
+    attempt_id: Optional[str] = None
+    status: str
+    answered_count: int
+    total_questions: int
+    started_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    last_sync_at: Optional[datetime] = None
+    connection_status: str
+    incident_flags_count: int
+    recent_incidents: List[IncidentLogItem] = Field(default_factory=list)
+
+
+class ExamMonitorResponse(BaseModel):
+    exam_id: str
+    exam_title: str
+    exam_status: str
+    server_now: datetime
+    summary: MonitorSummary
+    candidates: List[MonitorCandidateItem]
+    announcements: List[AnnouncementItem]
+
+
+class AnnouncementCreateRequest(BaseModel):
+    message: str
+
+
+class AnnouncementResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    exam_id: str
+    message: str
+    created_at: datetime
+
+
+# --- Phase 2: Bulk Import Schemas ---
+class ImportErrorItem(BaseModel):
+    row: int
+    field: str
+    reason: str
+    message: str
+
+
+class BulkImportResponse(BaseModel):
+    imported_count: int
+    failed_count: int
+    errors: List[ImportErrorItem] = Field(default_factory=list)
+
+
+# --- Phase 2: Analytics & Public Verification Schemas ---
+class ScoreDistributionBin(BaseModel):
+    bin: str
+    range: str
+    count: int
+
+
+class TopicPerformanceItem(BaseModel):
+    topic: str
+    accuracy_rate_percentage: float
+    average_marks: float
+
+
+class QuestionAnalyticsItem(BaseModel):
+    question_id: str
+    order: int
+    prompt: str
+    topic: str
+    question_type: str
+    configured_difficulty: str
+    observed_difficulty: str
+    empirical_difficulty_index: float
+    total_appearances: int
+    skip_count: int
+    skip_rate_percentage: float
+    correct_count: int
+    accuracy_rate_percentage: float
+    average_awarded_marks: float
+    max_marks: float
+    most_common_wrong_option: Optional[str] = None
+
+
+class ExamAnalyticsResponse(BaseModel):
+    exam_id: str
+    exam_title: str
+    total_submissions: int
+    average_score: float
+    median_score: float
+    min_score: float
+    max_score: float
+    max_possible_score: float
+    pass_rate_percentage: float
+    score_distribution: List[ScoreDistributionBin]
+    topic_performance: List[TopicPerformanceItem]
+    question_analytics: List[QuestionAnalyticsItem]
+
+
+class VerificationResponse(BaseModel):
+    valid: bool
+    verification_code: str
+    candidate_masked_name: str
+    masked_candidate_name: str
+    exam_title: str
+    total_score: float
+    max_score: float
+    percentage: float
+    grade: str
+    issued_at: datetime
+    status: str
+
