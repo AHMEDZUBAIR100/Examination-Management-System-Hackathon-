@@ -203,6 +203,7 @@ def update_question(
 
     # All validations passed; safely apply changes to the persistent model
     marks_changed = question.marks != target_marks
+    difficulty_changed = question.difficulty != target_difficulty
     question.topic = target_topic
     question.difficulty = target_difficulty
     question.question_type = target_question_type
@@ -216,8 +217,10 @@ def update_question(
 
     db.flush()
 
-    # If question marks changed, recalculate total_marks on any exam assigned this question
-    if marks_changed:
+    # If question marks or difficulty changed, recalculate total_marks on any exam assigned this question
+    if marks_changed or difficulty_changed:
+        from routers.exams import compute_exam_total_marks
+
         affected_exam_ids = [
             eq.exam_id
             for eq in db.query(models.ExamQuestion.exam_id)
@@ -235,8 +238,13 @@ def update_question(
                         .filter(models.Question.id.in_(q_ids))
                         .all()
                     )
-                    q_marks_map = {q.id: q.marks for q in exam_questions}
-                    exam_obj.total_marks = sum(q_marks_map.get(qid, 0.0) for qid in q_ids)
+                    q_map = {q.id: q for q in exam_questions}
+                    ordered_exam_questions = [q_map[qid] for qid in q_ids if qid in q_map]
+                    exam_obj.total_marks = compute_exam_total_marks(
+                        ordered_exam_questions,
+                        exam_obj.balanced_difficulty,
+                        exam_obj.difficulty_distribution,
+                    )
                 else:
                     exam_obj.total_marks = 0.0
 
