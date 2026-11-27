@@ -23,3 +23,6 @@ next-env.d.ts
 .idea/
 *.swp
 *.swo
+
+# Editor lock files
+.~lock.*#
