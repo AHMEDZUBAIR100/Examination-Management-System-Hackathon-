@@ -53,6 +53,14 @@ def setup_db():
         role="examiner",
         is_active=True,
     )
+    examiner2 = models.User(
+        id="usr_examiner_2",
+        email="examiner2@exam.edu",
+        full_name="Prof. Alan Turing",
+        hashed_password=get_password_hash("Examiner123!"),
+        role="examiner",
+        is_active=True,
+    )
     candidate = models.User(
         id="usr_cand_1",
         email="candidate@exam.edu",
@@ -61,7 +69,15 @@ def setup_db():
         role="candidate",
         is_active=True,
     )
-    db.add_all([admin, examiner, candidate])
+    deactivated_candidate = models.User(
+        id="usr_cand_deactivated",
+        email="deactivated@exam.edu",
+        full_name="Inactive Student",
+        hashed_password=get_password_hash("Candidate123!"),
+        role="candidate",
+        is_active=False,
+    )
+    db.add_all([admin, examiner, examiner2, candidate, deactivated_candidate])
     db.commit()
     db.close()
     yield
@@ -128,7 +144,17 @@ def test_rbac_admin_routes():
     # Admin allowed
     res_admin = client.get("/admin/users", headers={"Authorization": f"Bearer {admin_token}"})
     assert res_admin.status_code == 200
-    assert len(res_admin.json()) == 3
+    assert len(res_admin.json()) == 5
+
+    # Examiner allowed when querying ?role=candidate
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    res_ex_cand = client.get("/admin/users?role=candidate", headers={"Authorization": f"Bearer {examiner_token}"})
+    assert res_ex_cand.status_code == 200
+    assert all(u["role"] == "candidate" for u in res_ex_cand.json())
+
+    # Examiner forbidden when querying without ?role=candidate
+    res_ex_all = client.get("/admin/users", headers={"Authorization": f"Bearer {examiner_token}"})
+    assert res_ex_all.status_code == 403
 
 
 def test_admin_users_crud_and_activation_toggle():
@@ -342,3 +368,341 @@ def test_exams_crud_enrollment_and_lifecycle():
     if cand_exam.get("questions"):
         for q in cand_exam["questions"]:
             assert "correct_option_ids" not in q
+
+
+def test_exam_time_updates_partial_start_or_end_no_type_error():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    headers = {"Authorization": f"Bearer {examiner_token}"}
+
+    now = datetime.now(timezone.utc)
+    res_exam = client.post(
+        "/exams",
+        json={
+            "title": "Time Update Exam",
+            "start_time": (now + timedelta(hours=2)).isoformat(),
+            "end_time": (now + timedelta(hours=4)).isoformat(),
+            "duration_minutes": 60,
+        },
+        headers=headers,
+    )
+    assert res_exam.status_code == 201
+    exam_id = res_exam.json()["id"]
+
+    # 1. Update ONLY start_time (without end_time) -> must NOT raise TypeError
+    new_start = (now + timedelta(hours=3)).isoformat()
+    res_patch_start = client.patch(
+        f"/exams/{exam_id}",
+        json={"start_time": new_start},
+        headers=headers,
+    )
+    assert res_patch_start.status_code == 200
+    assert res_patch_start.json()["start_time"].startswith((now + timedelta(hours=3)).strftime("%Y-%m-%dT%H"))
+
+    # 2. Update ONLY end_time (without start_time) -> must NOT raise TypeError
+    new_end = (now + timedelta(hours=5)).isoformat()
+    res_patch_end = client.patch(
+        f"/exams/{exam_id}",
+        json={"end_time": new_end},
+        headers=headers,
+    )
+    assert res_patch_end.status_code == 200
+    assert res_patch_end.json()["end_time"].startswith((now + timedelta(hours=5)).strftime("%Y-%m-%dT%H"))
+
+    # 3. Invalid update: start_time >= current end_time -> returns 400
+    invalid_start = (now + timedelta(hours=6)).isoformat()
+    res_invalid_start = client.patch(
+        f"/exams/{exam_id}",
+        json={"start_time": invalid_start},
+        headers=headers,
+    )
+    assert res_invalid_start.status_code == 400
+    assert "end_time must be after start_time" in res_invalid_start.json()["detail"]
+
+
+def test_exam_ownership_enforcement():
+    ex1_token = get_token("examiner@exam.edu", "Examiner123!")
+    ex2_token = get_token("examiner2@exam.edu", "Examiner123!")
+    admin_token = get_token("admin@exam.edu", "Admin123!")
+
+    ex1_headers = {"Authorization": f"Bearer {ex1_token}"}
+    ex2_headers = {"Authorization": f"Bearer {ex2_token}"}
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    # Examiner 1 creates an exam
+    now = datetime.now(timezone.utc)
+    res_create = client.post(
+        "/exams",
+        json={
+            "title": "Dr Connor's Exclusive Exam",
+            "start_time": (now + timedelta(hours=1)).isoformat(),
+            "end_time": (now + timedelta(hours=3)).isoformat(),
+            "duration_minutes": 60,
+        },
+        headers=ex1_headers,
+    )
+    assert res_create.status_code == 201
+    exam_id = res_create.json()["id"]
+
+    # Examiner 2 cannot view in detail -> 403
+    res_get = client.get(f"/exams/{exam_id}", headers=ex2_headers)
+    assert res_get.status_code == 403
+
+    # Examiner 2 cannot view in list
+    res_list = client.get("/exams", headers=ex2_headers)
+    assert res_list.status_code == 200
+    assert not any(e["id"] == exam_id for e in res_list.json())
+
+    # Examiner 2 cannot update -> 403
+    res_patch = client.patch(f"/exams/{exam_id}", json={"title": "Hacked"}, headers=ex2_headers)
+    assert res_patch.status_code == 403
+
+    # Examiner 2 cannot enroll -> 403
+    res_enroll = client.post(
+        f"/exams/{exam_id}/enroll",
+        json={"emails": ["candidate@exam.edu"]},
+        headers=ex2_headers,
+    )
+    assert res_enroll.status_code == 403
+
+    # Examiner 2 cannot publish -> 403
+    res_pub = client.post(f"/exams/{exam_id}/publish", headers=ex2_headers)
+    assert res_pub.status_code == 403
+
+    # Examiner 2 cannot change status -> 403
+    res_status = client.post(f"/exams/{exam_id}/status", json={"status": "draft"}, headers=ex2_headers)
+    assert res_status.status_code == 403
+
+    # Examiner 2 cannot delete -> 403
+    res_del = client.delete(f"/exams/{exam_id}", headers=ex2_headers)
+    assert res_del.status_code == 403
+
+    # Admin has full access to view and update
+    res_admin_get = client.get(f"/exams/{exam_id}", headers=admin_headers)
+    assert res_admin_get.status_code == 200
+    res_admin_update = client.patch(f"/exams/{exam_id}", json={"instructions": "Admin updated"}, headers=admin_headers)
+    assert res_admin_update.status_code == 200
+
+
+def test_enrollment_targets_validation():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    headers = {"Authorization": f"Bearer {examiner_token}"}
+
+    now = datetime.now(timezone.utc)
+    base_payload = {
+        "title": "Enrollment Validation Exam",
+        "start_time": (now + timedelta(hours=1)).isoformat(),
+        "end_time": (now + timedelta(hours=3)).isoformat(),
+        "duration_minutes": 60,
+    }
+
+    # 1. Invalid candidate ID during create
+    res_create_bad_id = client.post(
+        "/exams",
+        json={**base_payload, "enrolled_candidate_ids": ["usr_nonexistent_999"]},
+        headers=headers,
+    )
+    assert res_create_bad_id.status_code == 400
+    assert "does not exist" in res_create_bad_id.json()["detail"]
+
+    # 2. Enrolling non-candidate user (e.g. examiner) during create
+    res_create_non_cand = client.post(
+        "/exams",
+        json={**base_payload, "enrolled_candidate_ids": ["usr_examiner_2"]},
+        headers=headers,
+    )
+    assert res_create_non_cand.status_code == 400
+    assert "only active candidates can be enrolled" in res_create_non_cand.json()["detail"]
+
+    # 3. Enrolling deactivated candidate during create
+    res_create_deactivated = client.post(
+        "/exams",
+        json={**base_payload, "enrolled_candidate_ids": ["usr_cand_deactivated"]},
+        headers=headers,
+    )
+    assert res_create_deactivated.status_code == 400
+    assert "deactivated" in res_create_deactivated.json()["detail"]
+
+    # Create exam successfully without enrollment
+    res_create = client.post("/exams", json=base_payload, headers=headers)
+    assert res_create.status_code == 201
+    exam_id = res_create.json()["id"]
+
+    # 4. Invalid email on /enroll endpoint
+    res_enroll_bad_email = client.post(
+        f"/exams/{exam_id}/enroll",
+        json={"emails": ["does_not_exist@exam.edu"]},
+        headers=headers,
+    )
+    assert res_enroll_bad_email.status_code == 400
+    assert "does not exist" in res_enroll_bad_email.json()["detail"]
+
+    # 5. Non-candidate email on /enroll endpoint
+    res_enroll_admin = client.post(
+        f"/exams/{exam_id}/enroll",
+        json={"emails": ["admin@exam.edu"]},
+        headers=headers,
+    )
+    assert res_enroll_admin.status_code == 400
+    assert "only active candidates can be enrolled" in res_enroll_admin.json()["detail"]
+
+    # 6. Deactivated candidate email on /enroll endpoint
+    res_enroll_deactivated = client.post(
+        f"/exams/{exam_id}/enroll",
+        json={"emails": ["deactivated@exam.edu"]},
+        headers=headers,
+    )
+    assert res_enroll_deactivated.status_code == 400
+    assert "deactivated" in res_enroll_deactivated.json()["detail"]
+
+    # 7. Valid candidate enrollment
+    res_enroll_valid = client.post(
+        f"/exams/{exam_id}/enroll",
+        json={"emails": ["candidate@exam.edu"]},
+        headers=headers,
+    )
+    assert res_enroll_valid.status_code == 200
+    assert res_enroll_valid.json()["enrolled_count"] == 1
+
+
+def test_prevent_lifecycle_bypasses_via_put_patch():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    headers = {"Authorization": f"Bearer {examiner_token}"}
+
+    now = datetime.now(timezone.utc)
+    res_create = client.post(
+        "/exams",
+        json={
+            "title": "Lifecycle Test Exam",
+            "start_time": (now + timedelta(hours=1)).isoformat(),
+            "end_time": (now + timedelta(hours=3)).isoformat(),
+            "duration_minutes": 60,
+            "question_ids": [],
+        },
+        headers=headers,
+    )
+    assert res_create.status_code == 201
+    exam_id = res_create.json()["id"]
+
+    # 1. Bypassing publish with PATCH status="published" when question_count == 0
+    res_patch_pub = client.patch(
+        f"/exams/{exam_id}",
+        json={"status": "published"},
+        headers=headers,
+    )
+    assert res_patch_pub.status_code == 400
+    assert "0 questions" in res_patch_pub.json()["detail"]
+
+    # 2. Bypassing publish with PATCH status="ongoing" when question_count == 0
+    res_patch_ong = client.patch(
+        f"/exams/{exam_id}",
+        json={"status": "ongoing"},
+        headers=headers,
+    )
+    assert res_patch_ong.status_code == 400
+    assert "0 questions" in res_patch_ong.json()["detail"]
+
+    # Add question
+    res_q = client.post(
+        "/questions",
+        json={
+            "topic": "Networks",
+            "difficulty": "easy",
+            "question_type": "written",
+            "prompt": "What is DNS?",
+            "marks": 2.0,
+            "negative_marks": 0.0,
+        },
+        headers=headers,
+    )
+    qid = res_q.json()["id"]
+
+    # Attach question and publish successfully
+    client.patch(f"/exams/{exam_id}", json={"question_ids": [qid]}, headers=headers)
+    res_publish = client.post(f"/exams/{exam_id}/publish", headers=headers)
+    assert res_publish.status_code == 200
+    assert res_publish.json()["status"] == "published"
+
+    # 3. Trying to remove questions while exam is published -> rejected
+    res_strip_q = client.patch(
+        f"/exams/{exam_id}",
+        json={"question_ids": []},
+        headers=headers,
+    )
+    assert res_strip_q.status_code == 400
+    assert "0 questions" in res_strip_q.json()["detail"]
+
+
+def test_full_question_validation_after_updates():
+    examiner_token = get_token("examiner@exam.edu", "Examiner123!")
+    headers = {"Authorization": f"Bearer {examiner_token}"}
+
+    # Create single MCQ
+    res_create = client.post(
+        "/questions",
+        json={
+            "topic": "OS",
+            "difficulty": "medium",
+            "question_type": "single_mcq",
+            "prompt": "What is a deadlock?",
+            "options": [
+                {"id": "opt_1", "text": "Mutual blocking"},
+                {"id": "opt_2", "text": "Fast execution"},
+            ],
+            "correct_option_ids": ["opt_1"],
+            "marks": 2.0,
+            "negative_marks": 0.5,
+        },
+        headers=headers,
+    )
+    assert res_create.status_code == 201
+    qid = res_create.json()["id"]
+
+    # 1. Update options such that existing correct_option_id "opt_1" is missing
+    res_bad_options = client.patch(
+        f"/questions/{qid}",
+        json={
+            "options": [
+                {"id": "opt_a", "text": "A"},
+                {"id": "opt_b", "text": "B"},
+            ]
+        },
+        headers=headers,
+    )
+    assert res_bad_options.status_code == 400
+    assert "correct_option_ids must correspond to provided options" in res_bad_options.json()["detail"]
+
+    # Verify DB question is intact
+    res_verify = client.get(f"/questions/{qid}", headers=headers)
+    assert res_verify.json()["options"][0]["id"] == "opt_1"
+
+    # 2. Update to multi_select with invalid correct option
+    res_bad_multi = client.patch(
+        f"/questions/{qid}",
+        json={
+            "question_type": "multi_select",
+            "correct_option_ids": ["invalid_opt"],
+        },
+        headers=headers,
+    )
+    assert res_bad_multi.status_code == 400
+    assert "correct_option_ids must correspond" in res_bad_multi.json()["detail"]
+
+    # 3. Update to written -> options and correct_option_ids wiped
+    res_to_written = client.patch(
+        f"/questions/{qid}",
+        json={"question_type": "written"},
+        headers=headers,
+    )
+    assert res_to_written.status_code == 200
+    assert res_to_written.json()["options"] == []
+    assert res_to_written.json()["correct_option_ids"] == []
+
+    # 4. Switch back to single_mcq without providing options -> rejected because len(options) == 0
+    res_switch_back = client.patch(
+        f"/questions/{qid}",
+        json={"question_type": "single_mcq"},
+        headers=headers,
+    )
+    assert res_switch_back.status_code == 400
+    assert "at least 2 options" in res_switch_back.json()["detail"]
+

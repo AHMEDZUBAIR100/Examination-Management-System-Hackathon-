@@ -21,6 +21,75 @@ def ensure_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def check_exam_ownership(exam: models.Exam, current_user: models.User, action: str = "manage"):
+    if current_user.role == "admin":
+        return
+    if current_user.role == "examiner":
+        if exam.created_by != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"You do not have permission to {action} this exam",
+            )
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"You do not have permission to {action} this exam",
+    )
+
+
+def validate_enrollment_targets(
+    db: Session,
+    candidate_ids: Optional[List[str]] = None,
+    emails: Optional[List[str]] = None,
+) -> List[str]:
+    validated_ids = set()
+
+    if candidate_ids:
+        for cid in candidate_ids:
+            user = db.query(models.User).filter(models.User.id == cid).first()
+            if not user:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"User with ID '{cid}' does not exist",
+                )
+            if user.role != "candidate":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"User '{user.email}' has role '{user.role}'; only active candidates can be enrolled",
+                )
+            if not user.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"User '{user.email}' is deactivated and cannot be enrolled",
+                )
+            validated_ids.add(user.id)
+
+    if emails:
+        for email_raw in emails:
+            email_clean = email_raw.strip().lower()
+            if not email_clean:
+                continue
+            user = db.query(models.User).filter(models.User.email == email_clean).first()
+            if not user:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"User with email '{email_clean}' does not exist",
+                )
+            if user.role != "candidate":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"User '{user.email}' has role '{user.role}'; only active candidates can be enrolled",
+                )
+            if not user.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"User '{user.email}' is deactivated and cannot be enrolled",
+                )
+            validated_ids.add(user.id)
+
+    return list(validated_ids)
+
+
 def format_exam_detail(exam: models.Exam, db: Session, user: models.User) -> schemas.ExamDetailResponse:
     now = datetime.now(timezone.utc)
     exam_start = ensure_utc(exam.start_time)
@@ -155,8 +224,16 @@ def list_exams(
             .order_by(models.Exam.start_time.asc())
             .all()
         )
+    elif current_user.role == "examiner":
+        # Examiners may view only exams they own (created_by)
+        exams = (
+            db.query(models.Exam)
+            .filter(models.Exam.created_by == current_user.id)
+            .order_by(models.Exam.created_at.desc())
+            .all()
+        )
     else:
-        # Admin or Examiner sees all exams
+        # Admin sees all exams
         exams = db.query(models.Exam).order_by(models.Exam.created_at.desc()).all()
 
     return [format_exam_detail(exam, db, current_user) for exam in exams]
@@ -189,6 +266,8 @@ def get_exam(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You are not authorized to view this exam",
             )
+    else:
+        check_exam_ownership(exam, current_user, action="view")
 
     return format_exam_detail(exam, db, current_user)
 
@@ -201,6 +280,14 @@ def create_exam(
 ):
     start_utc = ensure_utc(exam_in.start_time)
     end_utc = ensure_utc(exam_in.end_time)
+
+    # Validate enrollment targets if supplied during exam creation
+    validated_candidate_ids = []
+    if exam_in.enrolled_candidate_ids:
+        validated_candidate_ids = validate_enrollment_targets(
+            db,
+            candidate_ids=exam_in.enrolled_candidate_ids,
+        )
 
     exam_id = f"exm_{uuid.uuid4().hex[:12]}"
 
@@ -245,8 +332,8 @@ def create_exam(
             db.add(eq)
 
     # Link candidates
-    if exam_in.enrolled_candidate_ids:
-        for cid in set(exam_in.enrolled_candidate_ids):
+    if validated_candidate_ids:
+        for cid in validated_candidate_ids:
             en = models.ExamEnrollment(
                 exam_id=exam_id,
                 candidate_id=cid,
@@ -273,28 +360,86 @@ def update_exam(
             detail=f"Exam '{exam_id}' not found",
         )
 
-    if exam_in.title is not None:
-        exam.title = exam_in.title.strip()
-    if exam_in.instructions is not None:
-        exam.instructions = exam_in.instructions
-    if exam_in.start_time is not None:
-        exam.start_time = ensure_utc(exam_in.start_time)
-    if exam_in.end_time is not None:
-        exam.end_time = ensure_utc(exam_in.end_time)
-    if exam.end_time <= exam.start_time:
+    check_exam_ownership(exam, current_user, action="modify")
+
+    # Time normalization to compatible UTC-aware values
+    current_start = ensure_utc(exam.start_time)
+    current_end = ensure_utc(exam.end_time)
+
+    target_start = (
+        ensure_utc(exam_in.start_time)
+        if exam_in.start_time is not None
+        else current_start
+    )
+    target_end = (
+        ensure_utc(exam_in.end_time)
+        if exam_in.end_time is not None
+        else current_end
+    )
+
+    if target_end <= target_start:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="end_time must be after start_time",
         )
+
     if exam_in.duration_minutes is not None:
         if exam_in.duration_minutes <= 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="duration_minutes must be greater than 0",
             )
+
+    # Validate enrollment targets if supplied during update
+    validated_candidate_ids = None
+    if exam_in.enrolled_candidate_ids is not None:
+        validated_candidate_ids = validate_enrollment_targets(
+            db,
+            candidate_ids=exam_in.enrolled_candidate_ids,
+        )
+
+    # Lifecycle checks: prevent bypassing question count and schedule checks
+    target_status = exam_in.status if exam_in.status is not None else exam.status
+    target_q_count = (
+        len(exam_in.question_ids)
+        if exam_in.question_ids is not None
+        else len(exam.exam_questions)
+    )
+
+    if target_status in ["published", "ongoing"]:
+        if target_q_count == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot transition or maintain exam as published/ongoing with 0 questions",
+            )
+        if target_end <= target_start:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot publish exam: invalid time window (end_time must be after start_time)",
+            )
+
+    # Apply valid updates
+    if exam_in.title is not None:
+        exam.title = exam_in.title.strip()
+    if exam_in.instructions is not None:
+        exam.instructions = exam_in.instructions
+    if exam_in.start_time is not None:
+        exam.start_time = target_start
+    if exam_in.end_time is not None:
+        exam.end_time = target_end
+    if exam_in.duration_minutes is not None:
         exam.duration_minutes = exam_in.duration_minutes
+
     if exam_in.status is not None:
-        exam.status = exam_in.status
+        if exam_in.status == "published":
+            now = datetime.now(timezone.utc)
+            if target_start <= now <= target_end:
+                exam.status = "ongoing"
+            else:
+                exam.status = "published"
+        else:
+            exam.status = exam_in.status
+
     if exam_in.randomize_questions is not None:
         exam.randomize_questions = exam_in.randomize_questions
     if exam_in.randomize_options is not None:
@@ -323,9 +468,9 @@ def update_exam(
         exam.total_marks = sum(q.marks for q in questions)
 
     # If enrolled_candidate_ids provided, update enrollments
-    if exam_in.enrolled_candidate_ids is not None:
+    if validated_candidate_ids is not None:
         db.query(models.ExamEnrollment).filter(models.ExamEnrollment.exam_id == exam_id).delete()
-        for cid in set(exam_in.enrolled_candidate_ids):
+        for cid in validated_candidate_ids:
             en = models.ExamEnrollment(
                 exam_id=exam_id,
                 candidate_id=cid,
@@ -350,6 +495,8 @@ def delete_exam(
             detail=f"Exam '{exam_id}' not found",
         )
 
+    check_exam_ownership(exam, current_user, action="delete")
+
     db.delete(exam)
     db.commit()
     return {"deleted": True, "id": exam_id}
@@ -369,20 +516,14 @@ def enroll_candidates(
             detail=f"Exam '{exam_id}' not found",
         )
 
-    candidate_ids_to_add = set()
-    if payload.candidate_ids:
-        candidate_ids_to_add.update(payload.candidate_ids)
+    check_exam_ownership(exam, current_user, action="enroll candidates in")
 
-    if payload.emails:
-        cleaned_emails = [e.strip().lower() for e in payload.emails if e.strip()]
-        if cleaned_emails:
-            users = (
-                db.query(models.User)
-                .filter(models.User.email.in_(cleaned_emails))
-                .all()
-            )
-            for u in users:
-                candidate_ids_to_add.add(u.id)
+    # Validate all candidate targets (both IDs and emails)
+    candidate_ids_to_add = validate_enrollment_targets(
+        db,
+        candidate_ids=payload.candidate_ids,
+        emails=payload.emails,
+    )
 
     # Existing enrollments
     existing_enrolled = {
@@ -392,7 +533,7 @@ def enroll_candidates(
         .all()
     }
 
-    new_to_insert = candidate_ids_to_add - existing_enrolled
+    new_to_insert = set(candidate_ids_to_add) - existing_enrolled
     for cid in new_to_insert:
         db.add(models.ExamEnrollment(exam_id=exam_id, candidate_id=cid))
 
@@ -424,6 +565,8 @@ def publish_exam(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Exam '{exam_id}' not found",
         )
+
+    check_exam_ownership(exam, current_user, action="publish")
 
     # Validation: question_count > 0
     question_count = (
@@ -470,6 +613,8 @@ def update_exam_status(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Exam '{exam_id}' not found",
         )
+
+    check_exam_ownership(exam, current_user, action="change status of")
 
     if payload.status in ["published", "ongoing"]:
         question_count = (

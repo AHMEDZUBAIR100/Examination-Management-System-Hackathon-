@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session
 from database import get_db
 import models
 
+# Architecture note: PyJWT and direct bcrypt are intentionally used in place of passlib/python-jose.
+# Passlib relies on the deprecated/removed stdlib 'crypt' module (PEP 594), whereas direct bcrypt
+# and PyJWT provide robust, zero-deprecation, Python 3.12+ compatible password hashing and JWT encoding.
 SECRET_KEY = os.getenv("SECRET_KEY", "exam-system-secret-key-2026-super-secure")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24

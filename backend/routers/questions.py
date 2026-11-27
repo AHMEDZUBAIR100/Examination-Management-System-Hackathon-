@@ -101,42 +101,117 @@ def update_question(
             detail=f"Question '{question_id}' not found",
         )
 
-    if question_in.topic is not None:
-        question.topic = question_in.topic.strip()
-    if question_in.difficulty is not None:
-        question.difficulty = question_in.difficulty
-    if question_in.question_type is not None:
-        question.question_type = question_in.question_type
-    if question_in.prompt is not None:
-        question.prompt = question_in.prompt.strip()
-    if question_in.options is not None:
-        question.options = [opt.model_dump() for opt in question_in.options]
-    if question_in.correct_option_ids is not None:
-        question.correct_option_ids = question_in.correct_option_ids
-    if question_in.marks is not None:
-        question.marks = question_in.marks
-    if question_in.negative_marks is not None:
-        question.negative_marks = question_in.negative_marks
-    if question_in.marking_scheme is not None:
-        question.marking_scheme = question_in.marking_scheme
-    if question_in.explanation is not None:
-        question.explanation = question_in.explanation
+    # Compute prospective full updated state first before touching ORM object
+    target_topic = (
+        question_in.topic.strip()
+        if question_in.topic is not None
+        else question.topic
+    )
+    target_difficulty = (
+        question_in.difficulty
+        if question_in.difficulty is not None
+        else question.difficulty
+    )
+    target_question_type = (
+        question_in.question_type
+        if question_in.question_type is not None
+        else question.question_type
+    )
+    target_prompt = (
+        question_in.prompt.strip()
+        if question_in.prompt is not None
+        else question.prompt
+    )
+    target_options = (
+        [opt.model_dump() for opt in question_in.options]
+        if question_in.options is not None
+        else list(question.options or [])
+    )
+    target_correct_option_ids = (
+        question_in.correct_option_ids
+        if question_in.correct_option_ids is not None
+        else list(question.correct_option_ids or [])
+    )
+    target_marks = (
+        question_in.marks
+        if question_in.marks is not None
+        else question.marks
+    )
+    target_negative_marks = (
+        question_in.negative_marks
+        if question_in.negative_marks is not None
+        else question.negative_marks
+    )
+    target_marking_scheme = (
+        question_in.marking_scheme
+        if question_in.marking_scheme is not None
+        else question.marking_scheme
+    )
+    target_explanation = (
+        question_in.explanation
+        if question_in.explanation is not None
+        else question.explanation
+    )
 
-    # Validate updated state
-    opt_ids = {opt["id"] if isinstance(opt, dict) else opt.id for opt in question.options}
-    if question.question_type == "single_mcq":
-        if len(question.options) < 2:
-            raise HTTPException(status_code=400, detail="single_mcq must have at least 2 options")
-        if len(question.correct_option_ids) != 1 or not set(question.correct_option_ids).issubset(opt_ids):
-            raise HTTPException(status_code=400, detail="single_mcq must have exactly 1 valid correct option")
-    elif question.question_type == "multi_select":
-        if len(question.options) < 2:
-            raise HTTPException(status_code=400, detail="multi_select must have at least 2 options")
-        if len(question.correct_option_ids) < 1 or not set(question.correct_option_ids).issubset(opt_ids):
-            raise HTTPException(status_code=400, detail="multi_select must have at least 1 valid correct option")
-    elif question.question_type == "written":
-        question.options = []
-        question.correct_option_ids = []
+    # Validate overall prospective state
+    if not target_topic:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="topic cannot be empty")
+    if not target_prompt:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="prompt cannot be empty")
+    if target_marks <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="marks must be greater than 0")
+    if target_negative_marks < 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="negative_marks cannot be negative")
+
+    opt_ids = {opt["id"] if isinstance(opt, dict) else opt.id for opt in target_options}
+
+    if target_question_type == "single_mcq":
+        if len(target_options) < 2:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="single_mcq question must have at least 2 options",
+            )
+        if len(target_correct_option_ids) != 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="single_mcq question must have exactly 1 correct option ID",
+            )
+        if not set(target_correct_option_ids).issubset(opt_ids):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="correct_option_ids must correspond to provided options",
+            )
+    elif target_question_type == "multi_select":
+        if len(target_options) < 2:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="multi_select question must have at least 2 options",
+            )
+        if len(target_correct_option_ids) < 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="multi_select question must have at least 1 correct option ID",
+            )
+        if not set(target_correct_option_ids).issubset(opt_ids):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="correct_option_ids must correspond to provided options",
+            )
+    elif target_question_type == "written":
+        target_options = []
+        target_correct_option_ids = []
+
+    # All validations passed; safely apply changes to the persistent model
+    question.topic = target_topic
+    question.difficulty = target_difficulty
+    question.question_type = target_question_type
+    question.prompt = target_prompt
+    question.options = target_options
+    question.correct_option_ids = target_correct_option_ids
+    question.marks = target_marks
+    question.negative_marks = target_negative_marks
+    question.marking_scheme = target_marking_scheme
+    question.explanation = target_explanation
 
     db.commit()
     db.refresh(question)
