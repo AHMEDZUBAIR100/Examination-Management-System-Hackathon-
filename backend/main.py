@@ -10,13 +10,15 @@ import auth as auth_core
 from routers import auth, admin, questions, exams, attempts, grading, monitoring, imports, reports
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Validate auth/JWT configuration on startup
+_db_initialized = False
+
+
+def ensure_database_ready():
+    global _db_initialized
+    if _db_initialized:
+        return
     auth_core.validate_jwt_configuration()
-    # Initialize database tables on startup
     Base.metadata.create_all(bind=engine)
-    # Auto-seed fresh database on startup in non-test environments
     if os.getenv("ENVIRONMENT", "").strip().lower() != "test":
         db = SessionLocal()
         try:
@@ -25,6 +27,12 @@ async def lifespan(app: FastAPI):
                 seed.seed_database()
         finally:
             db.close()
+    _db_initialized = True
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    ensure_database_ready()
     yield
 
 
@@ -34,6 +42,13 @@ app = FastAPI(
     description="Backend API for Examination Management System",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def _ensure_serverless_db_ready(request, call_next):
+    if not _db_initialized and os.getenv("ENVIRONMENT", "").strip().lower() != "test":
+        ensure_database_ready()
+    return await call_next(request)
 
 # CORS Configuration: Explicitly restricted to configured/local frontend origins when credentials are enabled
 default_origins = [
