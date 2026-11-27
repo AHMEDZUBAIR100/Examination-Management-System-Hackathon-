@@ -1,4 +1,4 @@
-# Backend Dependencies for Secure Examination Management System
+# Backend Dependencies for Secure Examination Management System (ExamCore)
 # Note on JWT & Password Hashing:
 # PyJWT and direct bcrypt are intentionally used instead of python-jose and passlib.
 # Passlib relies on the Python standard library 'crypt' module which was deprecated (PEP 594)
@@ -12,12 +12,12 @@ uvicorn[standard]>=0.28.0
 sqlalchemy>=2.0.28
 pydantic>=2.6.0
 pydantic-settings>=2.2.0
+python-dotenv>=1.0.1
 pyjwt>=2.8.0
 bcrypt>=4.1.2
 python-multipart>=0.0.9
-pytest>=8.0.0
-httpx>=0.27.0
-qrcode>=7.4.2
 reportlab>=4.1.0
+qrcode>=7.4.2
 pillow>=10.2.0
-
+httpx>=0.27.0
+pytest>=8.0.0
