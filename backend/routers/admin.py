@@ -171,6 +171,33 @@ def delete_user(
             detail="Cannot delete your own admin account",
         )
 
+    # Protect completed/real attempts from erasure (Problem Statement Sec 3.8)
+    has_real_attempts = (
+        db.query(models.Attempt)
+        .filter(
+            models.Attempt.candidate_id == user_id,
+            models.Attempt.is_sandbox == False,
+        )
+        .first()
+    )
+    if has_real_attempts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot delete user with recorded examination attempts. Deactivate the account instead to retain attempt history.",
+        )
+
+    # Clean up any temporary sandbox preview attempts owned by this user
+    sandbox_attempts = (
+        db.query(models.Attempt)
+        .filter(
+            models.Attempt.candidate_id == user_id,
+            models.Attempt.is_sandbox == True,
+        )
+        .all()
+    )
+    for sbx in sandbox_attempts:
+        db.delete(sbx)
+
     # Nullify created_by references before deleting user to avoid FK constraint failures
     db.query(models.Question).filter(models.Question.created_by == user_id).update(
         {models.Question.created_by: None}, synchronize_session=False
