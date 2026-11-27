@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import BackgroundWatermark from "@/components/BackgroundWatermark";
+import PageTransition from "@/components/PageTransition";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -31,9 +32,7 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col bg-[#F0F6FF] text-slate-900 relative">
         <BackgroundWatermark />
-        <div className="relative z-10 flex min-h-full flex-col flex-1">
-          {children}
-        </div>
+        <PageTransition>{children}</PageTransition>
       </body>
     </html>
   );
