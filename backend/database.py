@@ -21,7 +21,12 @@ def load_dotenv_file(dotenv_path: Path | None = None) -> None:
 
 load_dotenv_file()
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./exam_system.db")
+DEFAULT_SQLITE_URL = (
+    "sqlite:////tmp/exam_system.db"
+    if os.getenv("VERCEL")
+    else "sqlite:///./exam_system.db"
+)
+DATABASE_URL = os.getenv("DATABASE_URL", DEFAULT_SQLITE_URL)
 
 connect_args = {}
 if DATABASE_URL.startswith("sqlite"):
