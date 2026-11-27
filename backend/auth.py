@@ -26,10 +26,24 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 def validate_jwt_configuration() -> str:
     """
     Validates and returns the configured JWT secret key.
-    Fails startup with RuntimeError in non-development environments if SECRET_KEY is missing,
-    predictable, or shorter than 32 characters.
+
+    Security Contract:
+    1. Development mode MUST be explicit via ENVIRONMENT or ENV set to 'development', 'dev', or 'test'.
+       Only in explicit development mode is the fallback development secret permitted.
+    2. If both ENVIRONMENT and ENV are unset or empty, startup fails closed with a RuntimeError.
+    3. In non-development environments (e.g. production/staging), a configured SECRET_KEY of at least
+       32 characters is strictly required, and the development fallback secret is rejected.
     """
-    env = os.getenv("ENVIRONMENT", os.getenv("ENV", "development")).lower()
+    raw_env = os.getenv("ENVIRONMENT") or os.getenv("ENV")
+    if not raw_env or not raw_env.strip():
+        raise RuntimeError(
+            "Configuration error: Neither ENVIRONMENT nor ENV is set. "
+            "To prevent insecure deployments, development mode must be explicit. "
+            "Set ENVIRONMENT='development' (or 'dev', 'test') for local development with the fallback key, "
+            "or set a secure 32+ character SECRET_KEY for deployed environments."
+        )
+
+    env = raw_env.strip().lower()
     is_dev = env in ["development", "dev", "test"]
     secret = os.getenv("SECRET_KEY")
 
@@ -48,7 +62,7 @@ def validate_jwt_configuration() -> str:
             )
         return secret
 
-    # Development-only convenience fallback
+    # Explicit development-only convenience fallback
     return secret or DEV_DEFAULT_SECRET
 
 

@@ -1,3 +1,6 @@
+import os
+os.environ.setdefault("ENVIRONMENT", "test")
+
 import pytest
 from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
@@ -835,29 +838,59 @@ def test_duplicate_question_ids_rejected():
 def test_jwt_secret_startup_validation_non_development(monkeypatch):
     from auth import validate_jwt_configuration, DEV_DEFAULT_SECRET
 
-    # In production without SECRET_KEY -> must raise RuntimeError
+    # 1. Both ENVIRONMENT and ENV unset -> must fail closed with RuntimeError
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("ENV", raising=False)
+    with pytest.raises(RuntimeError, match="Neither ENVIRONMENT nor ENV is set"):
+        validate_jwt_configuration()
+
+    # 2. Explicit development mode with no SECRET_KEY -> returns DEV_DEFAULT_SECRET
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    assert validate_jwt_configuration() == DEV_DEFAULT_SECRET
+
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.setenv("ENV", "dev")
+    assert validate_jwt_configuration() == DEV_DEFAULT_SECRET
+
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.delenv("ENV", raising=False)
+    assert validate_jwt_configuration() == DEV_DEFAULT_SECRET
+
+    # 3. In production without SECRET_KEY -> must raise RuntimeError
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.delenv("SECRET_KEY", raising=False)
     with pytest.raises(RuntimeError, match="SECRET_KEY environment variable is required"):
         validate_jwt_configuration()
 
-    # In production with too short SECRET_KEY -> must raise RuntimeError
+    # 4. In production with too short SECRET_KEY -> must raise RuntimeError
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("SECRET_KEY", "short-key-1234")
     with pytest.raises(RuntimeError, match="must be at least 32 characters"):
         validate_jwt_configuration()
 
-    # In production with default development SECRET_KEY -> must raise RuntimeError
+    # 5. In production with default development SECRET_KEY -> must raise RuntimeError
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("SECRET_KEY", DEV_DEFAULT_SECRET)
     with pytest.raises(RuntimeError, match="Development default SECRET_KEY cannot be used"):
         validate_jwt_configuration()
 
-    # In production with valid secure key -> returns key
+    # 6. In production with valid secure key -> returns key
     secure_key = "a" * 32
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("SECRET_KEY", secure_key)
     assert validate_jwt_configuration() == secure_key
+
+
+def test_lifespan_startup_fails_closed_when_env_unset(monkeypatch):
+    import asyncio
+    from main import app, lifespan
+
+    # Verify FastAPI application lifespan startup fails closed when ENVIRONMENT and ENV are unset
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("ENV", raising=False)
+    with pytest.raises(RuntimeError, match="Neither ENVIRONMENT nor ENV is set"):
+        asyncio.run(lifespan(app).__aenter__())
 
 
 def test_tokens_with_configured_secret_authenticate_successfully(monkeypatch):
